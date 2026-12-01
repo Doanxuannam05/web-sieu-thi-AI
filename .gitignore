@@ -1,0 +1,28 @@
+# Environment
+.env
+*.local
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Web / Mobile
+node_modules/
+dist/
+build/
+.expo/
+.next/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

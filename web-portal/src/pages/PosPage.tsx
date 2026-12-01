@@ -1,0 +1,378 @@
+import React, { useEffect, useState } from 'react';
+import { ScanBarcode, Trash2, UserCheck, CreditCard, CheckCircle2, Plus, Minus } from 'lucide-react';
+import { api, formatVnd } from '../services/api';
+import { UserProfile } from '../store/authStore';
+import { VietQrPaymentCard } from '../components/VietQrPaymentCard';
+
+interface Branch {
+  id: number;
+  code: string;
+  name: string;
+}
+
+interface ProductStock {
+  productId: number;
+  barcode: string;
+  name: string;
+  unit: string;
+  effectivePrice: number;
+  totalStock: number;
+  hasNearExpiryBatch: boolean;
+}
+
+interface CartItem {
+  product: ProductStock;
+  quantity: number;
+}
+
+export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState<number>(user.branchId || 1);
+  const [products, setProducts] = useState<ProductStock[]>([]);
+  const [barcodeInput, setBarcodeInput] = useState('');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [loyaltyInfo, setLoyaltyInfo] = useState<any>(null);
+  const [pointsToRedeem, setPointsToRedeem] = useState(0);
+  const [voucherCode, setVoucherCode] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState(1); // 1=Cash, 2=Card, 3=BankTransfer, 4=EWallet
+  const [lastOrder, setLastOrder] = useState<any>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    api.get('/branches').then((res) => {
+      setBranches(res.data);
+      if (!user.branchId && res.data.length > 0) setBranchId(res.data[0].id);
+    });
+  }, [user.branchId]);
+
+  const loadCatalog = () => {
+    if (!branchId) return;
+    api.get(`/products/branch/${branchId}`).then((res) => setProducts(res.data));
+  };
+
+  useEffect(() => {
+    loadCatalog();
+  }, [branchId]);
+
+  const addToCart = (product: ProductStock) => {
+    if (product.totalStock <= 0) {
+      alert('Sản phẩm đã hết hàng tại chi nhánh này.');
+      return;
+    }
+    setCart((prev) => {
+      const existing = prev.find((i) => i.product.productId === product.productId);
+      if (existing) {
+        if (existing.quantity >= product.totalStock) return prev;
+        return prev.map((i) =>
+          i.product.productId === product.productId ? { ...i, quantity: i.quantity + 1 } : i
+        );
+      }
+      return [...prev, { product, quantity: 1 }];
+    });
+  };
+
+  const handleBarcodeScan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!barcodeInput.trim()) return;
+    try {
+      const { data } = await api.get(`/products/branch/${branchId}/barcode/${barcodeInput.trim()}`);
+      addToCart(data);
+      setBarcodeInput('');
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không tìm thấy mã vạch.');
+    }
+  };
+
+  const lookupLoyalty = async () => {
+    if (!customerPhone.trim()) return;
+    try {
+      const { data } = await api.get(`/orders/loyalty/${encodeURIComponent(customerPhone.trim())}`);
+      setLoyaltyInfo(data);
+      setCustomerPhone(data.phoneNumber);
+    } catch {
+      alert('Không tra cứu được thông tin thành viên.');
+    }
+  };
+
+  const subTotal = cart.reduce((sum, i) => sum + i.product.effectivePrice * i.quantity, 0);
+  const pointsDiscount = pointsToRedeem * 1000;
+  const estimatedTotal = Math.max(0, subTotal - pointsDiscount);
+
+  const handleCheckout = async () => {
+    if (cart.length === 0) return;
+    setSubmitting(true);
+    try {
+      const { data } = await api.post('/orders', {
+        branchId,
+        channel: 1, // POS
+        fulfillmentType: 1, // InStore
+        paymentMethod,
+        customerPhone: customerPhone.trim() || null,
+        voucherCode: voucherCode.trim() || null,
+        pointsToRedeem,
+        items: cart.map((c) => ({ productId: c.product.productId, quantity: c.quantity })),
+      });
+      setLastOrder(data);
+      setCart([]);
+      setPointsToRedeem(0);
+      setVoucherCode('');
+      loadCatalog();
+      if (customerPhone.trim()) lookupLoyalty();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Thanh toán thất bại.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Left: Barcode Scanner + Product Grid */}
+      <div className="lg:col-span-7 space-y-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap gap-3 items-center justify-between">
+          <form onSubmit={handleBarcodeScan} className="flex-1 flex gap-2 min-w-[260px]">
+            <div className="relative flex-1">
+              <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+              <input
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                placeholder="Quét hoặc nhập mã vạch (VD: 8934563111011)..."
+                className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 cursor-pointer"
+            >
+              Thêm
+            </button>
+          </form>
+
+          {user.role === 'Admin' && (
+            <select
+              value={branchId}
+              onChange={(e) => setBranchId(Number(e.target.value))}
+              className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.code} - {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {products.map((p) => (
+            <button
+              key={p.productId}
+              onClick={() => addToCart(p)}
+              disabled={p.totalStock <= 0}
+              className="bg-white p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:shadow-md text-left transition flex flex-col justify-between disabled:opacity-40 cursor-pointer"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <span className="text-[10px] font-mono text-slate-400">{p.barcode}</span>
+                  {p.hasNearExpiryBatch && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                      Cận date
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-semibold text-slate-800 line-clamp-2">{p.name}</p>
+              </div>
+              <div className="mt-3 flex items-end justify-between">
+                <span className="text-emerald-700 font-bold text-sm">{formatVnd(p.effectivePrice)}</span>
+                <span className="text-xs text-slate-500">Tồn: {p.totalStock}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Right: POS Cart & Loyalty Checkout */}
+      <div className="lg:col-span-5 space-y-4">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <h2 className="font-bold text-lg text-slate-900">Hóa đơn tại quầy (POS - FEFO)</h2>
+
+          {/* Member Phone / QR */}
+          <div className="p-3 bg-slate-50 rounded-xl space-y-2 border border-slate-200">
+            <label className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+              <UserCheck className="w-4 h-4 text-emerald-600" />
+              SĐT hoặc quét QR Thẻ thành viên O2O
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="0909123456 hoặc FRESHMART:MEMBER:..."
+                className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+              />
+              <button
+                type="button"
+                onClick={lookupLoyalty}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium cursor-pointer"
+              >
+                Tra điểm
+              </button>
+            </div>
+            {loyaltyInfo && (
+              <div className="text-xs text-emerald-800 bg-emerald-50 p-2 rounded-lg flex justify-between items-center">
+                <span>
+                  <b>{loyaltyInfo.customerName}</b> ({loyaltyInfo.tier})
+                </span>
+                <span className="font-bold">{loyaltyInfo.pointsBalance} điểm</span>
+              </div>
+            )}
+          </div>
+
+          {/* Cart Items */}
+          <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+            {cart.length === 0 ? (
+              <p className="text-sm text-slate-400 py-8 text-center">Chưa có sản phẩm trong giỏ POS.</p>
+            ) : (
+              cart.map((item) => (
+                <div key={item.product.productId} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-slate-800 truncate">{item.product.name}</p>
+                    <p className="text-xs text-slate-500">{formatVnd(item.product.effectivePrice)}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() =>
+                        setCart((prev) =>
+                          prev
+                            .map((i) =>
+                              i.product.productId === item.product.productId
+                                ? { ...i, quantity: i.quantity - 1 }
+                                : i
+                            )
+                            .filter((i) => i.quantity > 0)
+                        )
+                      }
+                      className="p-1 rounded bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="w-6 text-center text-sm font-semibold">{item.quantity}</span>
+                    <button
+                      onClick={() => addToCart(item.product)}
+                      className="p-1 rounded bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() =>
+                        setCart((prev) => prev.filter((i) => i.product.productId !== item.product.productId))
+                      }
+                      className="p-1 text-red-500 hover:bg-red-50 rounded ml-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Voucher & Points */}
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+            <div>
+              <label className="text-xs text-slate-500">Mã Voucher</label>
+              <input
+                value={voucherCode}
+                onChange={(e) => setVoucherCode(e.target.value)}
+                placeholder="VD: CHAOMUNG2026"
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs mt-1 uppercase"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-slate-500">Đổi điểm (1đ = 1.000đ)</label>
+              <input
+                type="number"
+                min={0}
+                max={loyaltyInfo?.pointsBalance || 0}
+                value={pointsToRedeem}
+                onChange={(e) => setPointsToRedeem(Math.max(0, Number(e.target.value)))}
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs mt-1"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs text-slate-500">Phương thức thanh toán</label>
+            <select
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(Number(e.target.value))}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm mt-1"
+            >
+              <option value={1}>Tiền mặt</option>
+              <option value={2}>Thẻ ngân hàng</option>
+              <option value={3}>Chuyển khoản VietQR (TPBank)</option>
+              <option value={4}>Ví điện tử</option>
+            </select>
+          </div>
+
+          {paymentMethod === 3 && cart.length > 0 && (
+            <VietQrPaymentCard
+              amount={estimatedTotal}
+              transferNote={`POS CN${branchId} ${customerPhone.trim() || 'KHACHLE'}`}
+            />
+          )}
+
+          <div className="pt-3 border-t border-slate-200 space-y-1 text-sm">
+            <div className="flex justify-between text-slate-600">
+              <span>Tạm tính</span>
+              <span>{formatVnd(subTotal)}</span>
+            </div>
+            {pointsDiscount > 0 && (
+              <div className="flex justify-between text-emerald-600">
+                <span>Giảm trừ đổi điểm</span>
+                <span>-{formatVnd(pointsDiscount)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-lg font-bold text-slate-900 pt-1">
+              <span>Tổng thanh toán</span>
+              <span className="text-emerald-700">{formatVnd(estimatedTotal)}</span>
+            </div>
+          </div>
+
+          <button
+            onClick={handleCheckout}
+            disabled={cart.length === 0 || submitting}
+            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+          >
+            <CreditCard className="w-4 h-4" />
+            {submitting ? 'Đang xử lý trừ kho FEFO...' : 'Thanh toán & Xuất hóa đơn'}
+          </button>
+        </div>
+
+        {/* Last Receipt showing FEFO Batch Deduction */}
+        {lastOrder && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2">
+            <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+              <CheckCircle2 className="w-5 h-5" />
+              Xuất hóa đơn thành công: {lastOrder.orderCode}
+            </div>
+            <p className="text-xs text-emerald-700">
+              Tổng thu: <b>{formatVnd(lastOrder.totalAmount)}</b> • Điểm tích lũy: <b>+{lastOrder.pointsEarned} điểm</b>
+            </p>
+            <div className="text-xs bg-white p-2.5 rounded-lg border border-emerald-100 space-y-1">
+              <p className="font-semibold text-slate-700">Chi tiết trừ kho tự động theo lô FEFO:</p>
+              {lastOrder.items.map((it: any) => (
+                <div key={it.id} className="flex justify-between text-slate-600">
+                  <span>
+                    {it.productName} × {it.quantity}
+                  </span>
+                  <span className="font-mono text-emerald-700">{it.batchCode}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
