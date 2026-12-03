@@ -14,7 +14,8 @@ public record RegisterRequest(
 
 public record LoginRequest(
     string Identifier, // PhoneNumber or Email
-    string Password
+    string Password,
+    int? BranchId = null
 );
 
 public record RefreshTokenRequest(string RefreshToken);
@@ -31,6 +32,7 @@ public record AuthResponse(
 public record UserDto(
     int Id,
     string FullName,
+    string? Username,
     string? Email,
     string PhoneNumber,
     string Role,
@@ -41,6 +43,31 @@ public record UserDto(
     DateTime CreatedAt
 );
 
+public record CreateInternalUserRequest(
+    string FullName,
+    string Username,
+    string PhoneNumber,
+    string? Password,
+    string? Email,
+    UserRole Role,
+    int? BranchId
+);
+
+public record AdminCustomerDto(
+    int? UserId,
+    string FullName,
+    string PhoneNumber,
+    string? Email,
+    string? PreferenceTags,
+    bool HasAccount,
+    bool IsActive,
+    int PointsBalance,
+    decimal TotalSpent,
+    string Tier,
+    int OrderCount,
+    DateTime CreatedAt
+);
+
 public record UpdateUserRoleRequest(
     UserRole Role,
     int? BranchId,
@@ -48,6 +75,18 @@ public record UpdateUserRoleRequest(
 );
 
 public record UpdatePreferencesRequest(string PreferenceTags);
+
+public record UpdateProfileRequest(
+    string FullName,
+    string? Email,
+    int? BranchId,
+    string? PreferenceTags
+);
+
+public record ChangePasswordRequest(
+    string CurrentPassword,
+    string NewPassword
+);
 
 public class RegisterRequestValidator : AbstractValidator<RegisterRequest>
 {

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@designcodeio/threeui": "^1.2.0",
+    "@microsoft/signalr": "^11.0.0",
     "@paper-design/shaders-react": "^0.0.83",
     "axios": "^1.7.9",
     "framer-motion": "^14.14.0",

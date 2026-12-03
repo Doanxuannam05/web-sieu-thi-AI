@@ -7,6 +7,7 @@ using Microsoft.IdentityModel.Tokens;
 using Supermarket.API.Data;
 using Supermarket.API.DTOs;
 using Supermarket.API.Entities;
+using Supermarket.API.Hubs;
 
 namespace Supermarket.API.Services;
 
@@ -16,8 +17,12 @@ public interface IAuthService
     Task<AuthResponse> LoginAsync(LoginRequest request);
     Task<AuthResponse> RefreshTokenAsync(RefreshTokenRequest request);
     Task<List<UserDto>> GetAllUsersAsync();
+    Task<List<AdminCustomerDto>> GetCustomersAsync();
+    Task<UserDto> CreateInternalUserAsync(CreateInternalUserRequest request);
     Task<UserDto> UpdateUserRoleAsync(int userId, UpdateUserRoleRequest request);
     Task<UserDto> UpdatePreferencesAsync(int userId, string preferenceTags);
+    Task<UserDto> UpdateProfileAsync(int userId, UpdateProfileRequest request);
+    Task ChangePasswordAsync(int userId, ChangePasswordRequest request);
     Task<UserDto> GetProfileAsync(int userId);
 }
 
@@ -34,7 +39,7 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
     {
-        var phone = request.PhoneNumber.Trim();
+        var phone = PhoneNormalizer.Normalize(request.PhoneNumber) ?? request.PhoneNumber.Trim();
         if (await _context.Users.AnyAsync(u => u.PhoneNumber == phone))
             throw new InvalidOperationException("Số điện thoại này đã được đăng ký tài khoản.");
 
@@ -99,15 +104,29 @@ public class AuthService : IAuthService
     public async Task<AuthResponse> LoginAsync(LoginRequest request)
     {
         var id = request.Identifier.Trim();
+        var lowerId = id.ToLowerInvariant();
+        var normalizedPhone = PhoneNormalizer.Normalize(id) ?? id;
         var user = await _context.Users
             .Include(u => u.Branch)
-            .FirstOrDefaultAsync(u => u.PhoneNumber == id || (u.Email != null && u.Email == id));
+            .FirstOrDefaultAsync(u =>
+                (u.Username != null && u.Username.ToLower() == lowerId)
+                || u.PhoneNumber == normalizedPhone
+                || (u.Email != null && u.Email.ToLower() == lowerId));
 
         if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
             throw new UnauthorizedAccessException("Thông tin đăng nhập không chính xác.");
 
         if (!user.IsActive)
             throw new UnauthorizedAccessException("Tài khoản đã bị khóa.");
+
+        if (request.BranchId.HasValue
+            && (user.Role == UserRole.StoreManager || user.Role == UserRole.Staff)
+            && user.BranchId != request.BranchId.Value)
+        {
+            throw new UnauthorizedAccessException(
+                $"Tài khoản không thuộc chi nhánh đã chọn (tài khoản hiện thuộc {user.Branch?.Name ?? "chi nhánh khác"}). Vui lòng chọn đúng chi nhánh."
+            );
+        }
 
         return await GenerateAuthResponseAsync(user, false, 0);
     }
@@ -139,6 +158,142 @@ public class AuthService : IAuthService
             .OrderByDescending(u => u.CreatedAt)
             .Select(u => MapUserDto(u))
             .ToListAsync();
+    }
+
+    public async Task<List<AdminCustomerDto>> GetCustomersAsync()
+    {
+        var customerUsers = await _context.Users
+            .AsNoTracking()
+            .Where(u => u.Role == UserRole.Customer)
+            .OrderByDescending(u => u.CreatedAt)
+            .ToListAsync();
+
+        var loyalties = await _context.CustomerLoyalties
+            .AsNoTracking()
+            .ToListAsync();
+
+        var orders = await _context.Orders
+            .AsNoTracking()
+            .Where(o => o.Status != OrderStatus.Cancelled)
+            .Select(o => new { o.CustomerUserId, o.CustomerPhone })
+            .ToListAsync();
+
+        var loyaltyByUserId = loyalties
+            .Where(l => l.UserId.HasValue)
+            .GroupBy(l => l.UserId!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var loyaltyByPhone = loyalties
+            .GroupBy(l => l.PhoneNumber)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var result = new List<AdminCustomerDto>();
+        var matchedLoyaltyIds = new HashSet<int>();
+
+        foreach (var u in customerUsers)
+        {
+            CustomerLoyalty? loy = null;
+            if (!loyaltyByUserId.TryGetValue(u.Id, out loy))
+                loyaltyByPhone.TryGetValue(u.PhoneNumber, out loy);
+
+            if (loy != null)
+                matchedLoyaltyIds.Add(loy.Id);
+
+            int orderCount = orders.Count(o =>
+                o.CustomerUserId == u.Id
+                || (!string.IsNullOrEmpty(o.CustomerPhone) && o.CustomerPhone == u.PhoneNumber));
+
+            result.Add(new AdminCustomerDto(
+                u.Id,
+                u.FullName,
+                u.PhoneNumber,
+                u.Email,
+                u.PreferenceTags,
+                true,
+                u.IsActive,
+                loy?.PointsBalance ?? 0,
+                loy?.TotalSpent ?? 0m,
+                loy?.Tier ?? "Bronze",
+                orderCount,
+                u.CreatedAt
+            ));
+        }
+
+        // Include walk-in POS loyalty profiles without registered User accounts
+        foreach (var loy in loyalties)
+        {
+            if (matchedLoyaltyIds.Contains(loy.Id)) continue;
+            if (loy.UserId.HasValue && customerUsers.Any(u => u.Id == loy.UserId.Value)) continue;
+
+            int orderCount = orders.Count(o => o.CustomerPhone == loy.PhoneNumber);
+            result.Add(new AdminCustomerDto(
+                null,
+                string.IsNullOrWhiteSpace(loy.CustomerName) ? $"Khách POS ({loy.PhoneNumber})" : loy.CustomerName!,
+                loy.PhoneNumber,
+                null,
+                null,
+                false,
+                true,
+                loy.PointsBalance,
+                loy.TotalSpent,
+                loy.Tier,
+                orderCount,
+                loy.CreatedAt
+            ));
+        }
+
+        return result
+            .OrderByDescending(c => c.TotalSpent)
+            .ThenByDescending(c => c.CreatedAt)
+            .ToList();
+    }
+
+    public async Task<UserDto> CreateInternalUserAsync(CreateInternalUserRequest request)
+    {
+        var rawUsername = (request.Username ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(rawUsername))
+            throw new ArgumentException("Vui lòng nhập tên đăng nhập.");
+
+        if (request.Role == UserRole.StoreManager && !rawUsername.EndsWith(".ql"))
+            rawUsername = rawUsername.Split('.')[0] + ".ql";
+        else if (request.Role == UserRole.Staff && !rawUsername.EndsWith(".nv"))
+            rawUsername = rawUsername.Split('.')[0] + ".nv";
+
+        var phone = PhoneNormalizer.Normalize(request.PhoneNumber) ?? request.PhoneNumber.Trim();
+        if (string.IsNullOrWhiteSpace(phone))
+            throw new ArgumentException("Số điện thoại không hợp lệ.");
+
+        if (await _context.Users.AnyAsync(u => u.Username != null && u.Username.ToLower() == rawUsername))
+            throw new InvalidOperationException($"Tên đăng nhập '{rawUsername}' đã tồn tại.");
+        if (await _context.Users.AnyAsync(u => u.PhoneNumber == phone))
+            throw new InvalidOperationException($"Số điện thoại '{phone}' đã tồn tại.");
+
+        if (request.Role != UserRole.Admin && !request.BranchId.HasValue)
+            throw new ArgumentException("Quản lý và nhân viên phải được gán vào một chi nhánh cụ thể.");
+
+        var baseName = rawUsername.Split('.')[0];
+        var plainPassword = string.IsNullOrWhiteSpace(request.Password)
+            ? $"{baseName}1@"
+            : request.Password.Trim();
+
+        var user = new User
+        {
+            FullName = request.FullName.Trim(),
+            Username = rawUsername,
+            PhoneNumber = phone,
+            Email = request.Email?.Trim(),
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(plainPassword),
+            Role = request.Role,
+            BranchId = request.Role == UserRole.Admin ? null : request.BranchId,
+            IsActive = true
+        };
+
+        _context.Users.Add(user);
+        await _context.SaveChangesAsync();
+        if (user.BranchId.HasValue)
+            await _context.Entry(user).Reference(u => u.Branch).LoadAsync();
+
+        return MapUserDto(user);
     }
 
     public async Task<UserDto> UpdateUserRoleAsync(int userId, UpdateUserRoleRequest request)
@@ -182,6 +337,49 @@ public class AuthService : IAuthService
         var user = await _context.Users.Include(u => u.Branch).FirstOrDefaultAsync(u => u.Id == userId)
             ?? throw new KeyNotFoundException("Không tìm thấy người dùng.");
         return MapUserDto(user);
+    }
+
+    public async Task<UserDto> UpdateProfileAsync(int userId, UpdateProfileRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ArgumentException("Họ và tên không được để trống.");
+
+        var user = await _context.Users.Include(u => u.Branch).FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new KeyNotFoundException("Không tìm thấy người dùng.");
+
+        user.FullName = request.FullName.Trim();
+        user.Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim();
+        user.BranchId = request.BranchId;
+        user.PreferenceTags = string.IsNullOrWhiteSpace(request.PreferenceTags) ? null : request.PreferenceTags.Trim();
+
+        var loyalty = await _context.CustomerLoyalties
+            .FirstOrDefaultAsync(cl => cl.UserId == user.Id || cl.PhoneNumber == user.PhoneNumber);
+        if (loyalty != null)
+        {
+            loyalty.CustomerName = user.FullName;
+            loyalty.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await _context.SaveChangesAsync();
+        if (user.BranchId.HasValue)
+            await _context.Entry(user).Reference(u => u.Branch).LoadAsync();
+
+        return MapUserDto(user);
+    }
+
+    public async Task ChangePasswordAsync(int userId, ChangePasswordRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Trim().Length < 6)
+            throw new ArgumentException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new KeyNotFoundException("Không tìm thấy người dùng.");
+
+        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+            throw new InvalidOperationException("Mật khẩu hiện tại không chính xác.");
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword.Trim());
+        await _context.SaveChangesAsync();
     }
 
     private async Task<AuthResponse> GenerateAuthResponseAsync(User user, bool loyaltySynced, int syncedPoints)
@@ -246,6 +444,7 @@ public class AuthService : IAuthService
     private static UserDto MapUserDto(User u) => new(
         u.Id,
         u.FullName,
+        u.Username,
         u.Email,
         u.PhoneNumber,
         u.Role.ToString(),

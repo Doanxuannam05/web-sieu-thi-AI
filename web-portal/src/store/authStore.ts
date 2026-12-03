@@ -3,6 +3,7 @@ export type PortalScope = 'admin' | 'store' | 'customer';
 export interface UserProfile {
   id: number;
   fullName: string;
+  username?: string | null;
   email?: string;
   phoneNumber: string;
   role: 'Admin' | 'StoreManager' | 'Staff' | 'Customer';

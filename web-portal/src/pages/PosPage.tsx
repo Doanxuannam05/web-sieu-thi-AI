@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ScanBarcode, Trash2, UserCheck, CreditCard, CheckCircle2, Plus, Minus } from 'lucide-react';
 import { api, formatVnd } from '../services/api';
+import { createRealtimeConnection } from '../services/realtime';
 import { UserProfile } from '../store/authStore';
 import { VietQrPaymentCard } from '../components/VietQrPaymentCard';
 
@@ -24,6 +25,14 @@ interface CartItem {
   product: ProductStock;
   quantity: number;
 }
+
+const normalizeText = (str: string) =>
+  str
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
 
 export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -53,6 +62,25 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   useEffect(() => {
     loadCatalog();
+    const disconnect = createRealtimeConnection({
+      branchId,
+      onStockUpdated: () => {
+        loadCatalog();
+      },
+      onLoyaltyUpdated: (payload) => {
+        setLoyaltyInfo((prev: any) =>
+          prev && prev.phoneNumber === payload.phoneNumber
+            ? {
+                ...prev,
+                pointsBalance: payload.pointsBalance,
+                totalSpent: payload.totalSpent,
+                tier: payload.tier,
+              }
+            : prev
+        );
+      },
+    });
+    return disconnect;
   }, [branchId]);
 
   const addToCart = (product: ProductStock) => {
@@ -72,15 +100,47 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     });
   };
 
+  const trimmedQuery = barcodeInput.trim();
+  const filteredProducts = !trimmedQuery
+    ? products
+    : products.filter((p) => {
+        const qLower = trimmedQuery.toLowerCase();
+        const qNorm = normalizeText(trimmedQuery);
+        return p.barcode.toLowerCase().includes(qLower) || normalizeText(p.name).includes(qNorm);
+      });
+
   const handleBarcodeScan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!barcodeInput.trim()) return;
+    const q = barcodeInput.trim();
+    if (!q) return;
+
+    const qLower = q.toLowerCase();
+    const qNorm = normalizeText(q);
+    const exactMatch = products.find(
+      (p) => p.barcode.toLowerCase() === qLower || normalizeText(p.name) === qNorm
+    );
+    if (exactMatch) {
+      addToCart(exactMatch);
+      setBarcodeInput('');
+      return;
+    }
+
+    if (filteredProducts.length === 1) {
+      addToCart(filteredProducts[0]);
+      setBarcodeInput('');
+      return;
+    }
+
+    if (filteredProducts.length > 1) {
+      return;
+    }
+
     try {
-      const { data } = await api.get(`/products/branch/${branchId}/barcode/${barcodeInput.trim()}`);
+      const { data } = await api.get(`/products/branch/${branchId}/barcode/${encodeURIComponent(q)}`);
       addToCart(data);
       setBarcodeInput('');
     } catch (err: any) {
-      alert(err.response?.data?.error || 'Không tìm thấy mã vạch.');
+      alert(err.response?.data?.error || `Không tìm thấy sản phẩm khớp tên hoặc mã vạch '${q}'.`);
     }
   };
 
@@ -137,7 +197,7 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               <input
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
-                placeholder="Quét hoặc nhập mã vạch (VD: 8934563111011)..."
+                placeholder="Tìm tên sản phẩm hoặc quét mã vạch (VD: Ức gà, 8934563111011)..."
                 className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -165,30 +225,43 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {products.map((p) => (
-            <button
-              key={p.productId}
-              onClick={() => addToCart(p)}
-              disabled={p.totalStock <= 0}
-              className="bg-white p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:shadow-md text-left transition flex flex-col justify-between disabled:opacity-40 cursor-pointer"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-[10px] font-mono text-slate-400">{p.barcode}</span>
-                  {p.hasNearExpiryBatch && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
-                      Cận date
-                    </span>
-                  )}
+          {filteredProducts.length === 0 ? (
+            <div className="col-span-full bg-white p-8 rounded-xl border border-slate-200 text-center text-sm text-slate-400 space-y-2">
+              <p>Không tìm thấy sản phẩm khớp với "{trimmedQuery}".</p>
+              <button
+                type="button"
+                onClick={() => setBarcodeInput('')}
+                className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+              >
+                Xóa bộ lọc để xem toàn bộ sản phẩm
+              </button>
+            </div>
+          ) : (
+            filteredProducts.map((p) => (
+              <button
+                key={p.productId}
+                onClick={() => addToCart(p)}
+                disabled={p.totalStock <= 0}
+                className="bg-white p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:shadow-md text-left transition flex flex-col justify-between disabled:opacity-40 cursor-pointer"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-[10px] font-mono text-slate-400">{p.barcode}</span>
+                    {p.hasNearExpiryBatch && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                        Cận date
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-semibold text-slate-800 line-clamp-2">{p.name}</p>
                 </div>
-                <p className="text-sm font-semibold text-slate-800 line-clamp-2">{p.name}</p>
-              </div>
-              <div className="mt-3 flex items-end justify-between">
-                <span className="text-emerald-700 font-bold text-sm">{formatVnd(p.effectivePrice)}</span>
-                <span className="text-xs text-slate-500">Tồn: {p.totalStock}</span>
-              </div>
-            </button>
-          ))}
+                <div className="mt-3 flex items-end justify-between">
+                  <span className="text-emerald-700 font-bold text-sm">{formatVnd(p.effectivePrice)}</span>
+                  <span className="text-xs text-slate-500">Tồn: {p.totalStock}</span>
+                </div>
+              </button>
+            ))
+          )}
         </div>
       </div>
 
@@ -207,6 +280,12 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               <input
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    lookupLoyalty();
+                  }
+                }}
                 placeholder="0909123456 hoặc FRESHMART:MEMBER:..."
                 className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
               />
@@ -359,6 +438,11 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
             <p className="text-xs text-emerald-700">
               Tổng thu: <b>{formatVnd(lastOrder.totalAmount)}</b> • Điểm tích lũy: <b>+{lastOrder.pointsEarned} điểm</b>
             </p>
+            {lastOrder.customerPhone && (
+              <p className="text-xs text-emerald-800">
+                SĐT tích điểm: <b>{lastOrder.customerPhone}</b> — Đã đồng bộ điểm thời gian thực về tài khoản khách hàng
+              </p>
+            )}
             <div className="text-xs bg-white p-2.5 rounded-lg border border-emerald-100 space-y-1">
               <p className="font-semibold text-slate-700">Chi tiết trừ kho tự động theo lô FEFO:</p>
               {lastOrder.items.map((it: any) => (

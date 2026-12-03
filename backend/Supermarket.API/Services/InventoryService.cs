@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Supermarket.API.Data;
 using Supermarket.API.DTOs;
 using Supermarket.API.Entities;
+using Supermarket.API.Hubs;
 using Supermarket.API.Repositories;
 
 namespace Supermarket.API.Services;
@@ -18,17 +20,23 @@ public interface IInventoryService
     Task<StockAuditDto> FinalizeStockAuditAsync(int auditId, int userId);
     Task<List<StockAuditDto>> GetStockAuditsAsync(int? branchId);
     Task<List<InventoryTransactionDto>> GetTransactionsAsync(int? branchId, int limit = 50);
+    Task<List<GoodsReceiptDto>> GetGoodsReceiptsAsync(int? branchId, GoodsReceiptStatus? status);
+    Task<GoodsReceiptDto> CreateGoodsReceiptAsync(CreateGoodsReceiptRequest request, int createdByUserId);
+    Task<GoodsReceiptDto> ApproveGoodsReceiptAsync(int receiptId, int approvedByUserId, string role, int? userBranchId, string? reviewNote);
+    Task<GoodsReceiptDto> RejectGoodsReceiptAsync(int receiptId, int rejectedByUserId, string role, int? userBranchId, string? reviewNote);
 }
 
 public class InventoryService : IInventoryService
 {
     private readonly AppDbContext _context;
     private readonly IUnitOfWork _uow;
+    private readonly IHubContext<RealtimeHub> _hubContext;
 
-    public InventoryService(AppDbContext context, IUnitOfWork uow)
+    public InventoryService(AppDbContext context, IUnitOfWork uow, IHubContext<RealtimeHub> hubContext)
     {
         _context = context;
         _uow = uow;
+        _hubContext = hubContext;
     }
 
     public async Task<List<InventoryBatchDto>> GetBatchesAsync(int? branchId, int? productId, int? nearExpiryDays)
@@ -418,5 +426,228 @@ public class InventoryService : IInventoryService
             i.Id, i.BatchId, i.Batch.BatchCode, i.ProductId, i.Product.Name,
             i.SystemQuantity, i.ActualQuantity, i.Discrepancy, i.Reason
         )).ToList()
+    );
+
+    public async Task<List<GoodsReceiptDto>> GetGoodsReceiptsAsync(int? branchId, GoodsReceiptStatus? status)
+    {
+        var query = _context.GoodsReceiptRequests
+            .AsNoTracking()
+            .Include(r => r.Branch)
+            .Include(r => r.Product)
+            .Include(r => r.CreatedByUser)
+            .Include(r => r.ApprovedByUser)
+            .AsQueryable();
+
+        if (branchId.HasValue)
+            query = query.Where(r => r.BranchId == branchId.Value);
+
+        if (status.HasValue)
+            query = query.Where(r => r.Status == status.Value);
+
+        var list = await query
+            .OrderBy(r => r.Status == GoodsReceiptStatus.PendingApproval ? 0 : 1)
+            .ThenByDescending(r => r.CreatedAt)
+            .Take(100)
+            .ToListAsync();
+
+        return list.Select(MapReceiptDto).ToList();
+    }
+
+    public async Task<GoodsReceiptDto> CreateGoodsReceiptAsync(CreateGoodsReceiptRequest request, int createdByUserId)
+    {
+        if (request.Quantity <= 0)
+            throw new ArgumentException("Số lượng nhập kho phải lớn hơn 0.");
+
+        if (request.ExpiryDate <= request.ManufactureDate)
+            throw new ArgumentException("Hạn sử dụng phải lớn hơn ngày sản xuất.");
+
+        var branch = await _context.Branches.FindAsync(request.BranchId)
+            ?? throw new KeyNotFoundException("Không tìm thấy chi nhánh.");
+        var product = await _context.Products.FindAsync(request.ProductId)
+            ?? throw new KeyNotFoundException("Không tìm thấy sản phẩm trong danh mục gốc.");
+
+        var normalizedBatchCode = request.BatchCode.Trim().ToUpperInvariant();
+        if (await _context.InventoryBatches.AnyAsync(b => b.BranchId == request.BranchId && b.ProductId == request.ProductId && b.BatchCode == normalizedBatchCode))
+            throw new InvalidOperationException($"Mã lô '{normalizedBatchCode}' đã tồn tại trong kho chi nhánh này.");
+
+        if (await _context.GoodsReceiptRequests.AnyAsync(r => r.BranchId == request.BranchId && r.ProductId == request.ProductId && r.BatchCode == normalizedBatchCode && r.Status == GoodsReceiptStatus.PendingApproval))
+            throw new InvalidOperationException($"Đã có phiếu nhập kho đang chờ duyệt cho mã lô '{normalizedBatchCode}'.");
+
+        var receipt = new GoodsReceiptRequest
+        {
+            ReceiptCode = $"PNK-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(10, 99)}",
+            BranchId = request.BranchId,
+            ProductId = request.ProductId,
+            BatchCode = normalizedBatchCode,
+            ManufactureDate = request.ManufactureDate,
+            ExpiryDate = request.ExpiryDate,
+            ImportPrice = request.ImportPrice,
+            Quantity = request.Quantity,
+            SupplierName = request.SupplierName?.Trim(),
+            DocumentNumber = request.DocumentNumber?.Trim(),
+            Note = request.Note?.Trim(),
+            Status = GoodsReceiptStatus.PendingApproval,
+            CreatedByUserId = createdByUserId
+        };
+
+        _context.GoodsReceiptRequests.Add(receipt);
+        await _context.SaveChangesAsync();
+
+        var dto = await GetGoodsReceiptDtoAsync(receipt.Id);
+        await _hubContext.Clients.Group($"branch:{receipt.BranchId}").SendAsync("ReceiptUpdated", dto);
+        await _hubContext.Clients.Group("admin").SendAsync("ReceiptUpdated", dto);
+        return dto;
+    }
+
+    public async Task<GoodsReceiptDto> ApproveGoodsReceiptAsync(
+        int receiptId,
+        int approvedByUserId,
+        string role,
+        int? userBranchId,
+        string? reviewNote)
+    {
+        var receipt = await _context.GoodsReceiptRequests
+            .Include(r => r.CreatedByUser)
+            .FirstOrDefaultAsync(r => r.Id == receiptId)
+            ?? throw new KeyNotFoundException("Không tìm thấy phiếu nhập kho.");
+
+        if (role == "StoreManager" && (!userBranchId.HasValue || receipt.BranchId != userBranchId.Value))
+            throw new UnauthorizedAccessException("Quản lý chỉ được phê duyệt phiếu nhập kho thuộc chi nhánh của mình.");
+
+        if (receipt.Status != GoodsReceiptStatus.PendingApproval)
+            throw new InvalidOperationException("Phiếu nhập kho này đã được xử lý trước đó.");
+
+        if (receipt.CreatedByUserId == approvedByUserId)
+            throw new InvalidOperationException(
+                "Bạn là người lập phiếu nhập kho này. Quản lý còn lại của chi nhánh phải là người kiểm tra và phê duyệt chứng từ."
+            );
+
+        if (await _context.InventoryBatches.AnyAsync(b => b.BranchId == receipt.BranchId && b.ProductId == receipt.ProductId && b.BatchCode == receipt.BatchCode))
+            throw new InvalidOperationException($"Mã lô '{receipt.BatchCode}' đã tồn tại trong kho.");
+
+        var approver = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == approvedByUserId);
+
+        await _uow.BeginTransactionAsync();
+        try
+        {
+            var batch = new InventoryBatch
+            {
+                BranchId = receipt.BranchId,
+                ProductId = receipt.ProductId,
+                BatchCode = receipt.BatchCode,
+                ManufactureDate = receipt.ManufactureDate,
+                ExpiryDate = receipt.ExpiryDate,
+                ImportPrice = receipt.ImportPrice,
+                QuantityImported = receipt.Quantity,
+                QuantityRemaining = receipt.Quantity
+            };
+            _context.InventoryBatches.Add(batch);
+
+            var bp = await _context.BranchProducts
+                .FirstOrDefaultAsync(x => x.BranchId == receipt.BranchId && x.ProductId == receipt.ProductId);
+            if (bp == null)
+            {
+                _context.BranchProducts.Add(new BranchProduct
+                {
+                    BranchId = receipt.BranchId,
+                    ProductId = receipt.ProductId,
+                    IsAvailable = true
+                });
+            }
+
+            await _context.SaveChangesAsync();
+
+            var creatorTag = receipt.CreatedByUser.Username ?? receipt.CreatedByUser.FullName;
+            var approverTag = approver?.Username ?? approver?.FullName ?? $"#{approvedByUserId}";
+
+            _context.InventoryTransactions.Add(new InventoryTransaction
+            {
+                BranchId = receipt.BranchId,
+                ProductId = receipt.ProductId,
+                BatchId = batch.Id,
+                TransactionType = InventoryTransactionType.Import,
+                QuantityChange = receipt.Quantity,
+                UnitPrice = receipt.ImportPrice,
+                ReferenceCode = receipt.ReceiptCode,
+                Note = $"Duyệt nhập kho {receipt.ReceiptCode} · Lập: {creatorTag} · Duyệt: {approverTag}"
+                    + (string.IsNullOrWhiteSpace(receipt.DocumentNumber) ? "" : $" · CT: {receipt.DocumentNumber}"),
+                PerformedByUserId = approvedByUserId
+            });
+
+            receipt.Status = GoodsReceiptStatus.Approved;
+            receipt.ApprovedByUserId = approvedByUserId;
+            receipt.ReviewNote = string.IsNullOrWhiteSpace(reviewNote) ? "Đã đối chiếu chứng từ và duyệt nhập kho" : reviewNote.Trim();
+            receipt.CreatedBatchId = batch.Id;
+            receipt.ReviewedAt = DateTime.UtcNow;
+
+            await _context.SaveChangesAsync();
+            await _uow.CommitTransactionAsync();
+
+            var dto = await GetGoodsReceiptDtoAsync(receipt.Id);
+            await _hubContext.Clients.Group($"branch:{receipt.BranchId}").SendAsync("ReceiptUpdated", dto);
+            await _hubContext.Clients.Group("admin").SendAsync("ReceiptUpdated", dto);
+            await _hubContext.Clients.Group($"branch:{receipt.BranchId}")
+                .SendAsync("StockUpdated", new { branchId = receipt.BranchId, orderCode = receipt.ReceiptCode });
+            await _hubContext.Clients.Group("admin")
+                .SendAsync("StockUpdated", new { branchId = receipt.BranchId, orderCode = receipt.ReceiptCode });
+            return dto;
+        }
+        catch
+        {
+            await _uow.RollbackTransactionAsync();
+            throw;
+        }
+    }
+
+    public async Task<GoodsReceiptDto> RejectGoodsReceiptAsync(
+        int receiptId,
+        int rejectedByUserId,
+        string role,
+        int? userBranchId,
+        string? reviewNote)
+    {
+        var receipt = await _context.GoodsReceiptRequests.FirstOrDefaultAsync(r => r.Id == receiptId)
+            ?? throw new KeyNotFoundException("Không tìm thấy phiếu nhập kho.");
+
+        if (role == "StoreManager" && (!userBranchId.HasValue || receipt.BranchId != userBranchId.Value))
+            throw new UnauthorizedAccessException("Quản lý chỉ được từ chối phiếu nhập kho thuộc chi nhánh của mình.");
+
+        if (receipt.Status != GoodsReceiptStatus.PendingApproval)
+            throw new InvalidOperationException("Phiếu nhập kho này đã được xử lý trước đó.");
+
+        if (receipt.CreatedByUserId == rejectedByUserId)
+            throw new InvalidOperationException("Bạn là người lập phiếu. Quản lý còn lại của chi nhánh sẽ kiểm tra và xử lý phiếu này.");
+
+        receipt.Status = GoodsReceiptStatus.Rejected;
+        receipt.ApprovedByUserId = rejectedByUserId;
+        receipt.ReviewNote = string.IsNullOrWhiteSpace(reviewNote) ? "Từ chối chứng từ nhập kho" : reviewNote.Trim();
+        receipt.ReviewedAt = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync();
+        var dto = await GetGoodsReceiptDtoAsync(receipt.Id);
+        await _hubContext.Clients.Group($"branch:{receipt.BranchId}").SendAsync("ReceiptUpdated", dto);
+        await _hubContext.Clients.Group("admin").SendAsync("ReceiptUpdated", dto);
+        return dto;
+    }
+
+    private async Task<GoodsReceiptDto> GetGoodsReceiptDtoAsync(int id)
+    {
+        var r = await _context.GoodsReceiptRequests
+            .AsNoTracking()
+            .Include(x => x.Branch)
+            .Include(x => x.Product)
+            .Include(x => x.CreatedByUser)
+            .Include(x => x.ApprovedByUser)
+            .FirstAsync(x => x.Id == id);
+        return MapReceiptDto(r);
+    }
+
+    private static GoodsReceiptDto MapReceiptDto(GoodsReceiptRequest r) => new(
+        r.Id, r.ReceiptCode, r.BranchId, r.Branch.Name, r.ProductId, r.Product.Name,
+        r.BatchCode, r.ManufactureDate, r.ExpiryDate, r.ImportPrice, r.Quantity,
+        r.SupplierName, r.DocumentNumber, r.Note, r.Status.ToString(),
+        r.CreatedByUserId, r.CreatedByUser.FullName, r.CreatedByUser.Username,
+        r.ApprovedByUserId, r.ApprovedByUser?.FullName, r.ApprovedByUser?.Username,
+        r.ReviewNote, r.CreatedBatchId, r.CreatedAt, r.ReviewedAt
     );
 }

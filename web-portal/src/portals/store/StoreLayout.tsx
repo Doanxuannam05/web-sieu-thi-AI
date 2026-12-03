@@ -25,6 +25,7 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
     { to: '/store/online-orders', label: 'Đơn Online', roles: ['StoreManager', 'Staff'] },
     { to: '/store/inventory', label: 'Kho FEFO', roles: ['StoreManager', 'Staff'] },
     { to: '/store/vouchers', label: 'Khuyến mãi', roles: ['StoreManager'] },
+    { to: '/store/ai-agents', label: 'AI Agents', roles: ['StoreManager'] },
   ].filter((item) => item.roles.includes(user.role));
 
   return (

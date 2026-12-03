@@ -61,11 +61,42 @@ public class AuthController : ControllerBase
         return Ok(await _authService.UpdatePreferencesAsync(userId, request.PreferenceTags));
     }
 
+    [Authorize]
+    [HttpPut("profile")]
+    public async Task<ActionResult<UserDto>> UpdateProfile([FromBody] UpdateProfileRequest request)
+    {
+        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        return Ok(await _authService.UpdateProfileAsync(userId, request));
+    }
+
+    [Authorize]
+    [HttpPut("change-password")]
+    public async Task<ActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
+    {
+        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        await _authService.ChangePasswordAsync(userId, request);
+        return Ok(new { message = "Đổi mật khẩu thành công." });
+    }
+
     [Authorize(Roles = "Admin")]
     [HttpGet("users")]
     public async Task<ActionResult<List<UserDto>>> GetAllUsers()
     {
         return Ok(await _authService.GetAllUsersAsync());
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpGet("customers")]
+    public async Task<ActionResult<List<AdminCustomerDto>>> GetCustomers()
+    {
+        return Ok(await _authService.GetCustomersAsync());
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("users")]
+    public async Task<ActionResult<UserDto>> CreateInternalUser([FromBody] CreateInternalUserRequest request)
+    {
+        return Ok(await _authService.CreateInternalUserAsync(request));
     }
 
     [Authorize(Roles = "Admin")]

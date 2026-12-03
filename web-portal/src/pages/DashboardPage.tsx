@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { api, formatVnd } from '../services/api';
-import { detectPortalScope } from '../store/authStore';
+import { createRealtimeConnection } from '../services/realtime';
+import { detectPortalScope, getStoredUser } from '../store/authStore';
 
 interface DashboardSummary {
   totalRevenue: number;
@@ -47,16 +48,30 @@ export const DashboardPage: React.FC = () => {
     }
   }, [isAdmin]);
 
-  useEffect(() => {
-    setLoading(true);
+  const fetchSummary = (showLoader = true) => {
+    if (showLoader) setLoading(true);
     api
       .get('/reports/dashboard', {
         params: selectedBranchId ? { branchId: Number(selectedBranchId) } : {},
       })
       .then((res) => setData(res.data))
       .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [selectedBranchId]);
+      .finally(() => {
+        if (showLoader) setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    fetchSummary(true);
+    const storeUser = getStoredUser('store');
+    const disconnect = createRealtimeConnection({
+      isAdmin,
+      branchId: !isAdmin ? storeUser?.branchId || undefined : undefined,
+      onOrderCreated: () => fetchSummary(false),
+      onOrderStatusUpdated: () => fetchSummary(false),
+    });
+    return disconnect;
+  }, [selectedBranchId, isAdmin]);
 
   const handleExportExcel = async () => {
     setExporting(true);

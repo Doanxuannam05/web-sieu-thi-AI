@@ -15,6 +15,8 @@ import { OnlineOrdersPage } from './pages/OnlineOrdersPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { VouchersPage } from './pages/VouchersPage';
 import { UsersPage } from './pages/UsersPage';
+import { CustomersPage } from './pages/CustomersPage';
+import { AiAgentCenterPage } from './pages/AiAgentCenterPage';
 import { getStoredUser, UserProfile } from './store/authStore';
 
 export const App: React.FC = () => {
@@ -48,7 +50,9 @@ export const App: React.FC = () => {
                     <Route path="orders" element={<ChainOrdersPage />} />
                     <Route path="inventory" element={<InventoryPage user={adminUser} />} />
                     <Route path="vouchers" element={<VouchersPage user={adminUser} />} />
+                    <Route path="ai-agents" element={<AiAgentCenterPage user={adminUser} />} />
                     <Route path="users" element={<UsersPage />} />
+                    <Route path="customers" element={<CustomersPage />} />
                     <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
                   </Routes>
                 </AdminLayout>
@@ -85,6 +89,16 @@ export const App: React.FC = () => {
                     <Route path="online-orders" element={<OnlineOrdersPage />} />
                     <Route path="inventory" element={<InventoryPage user={storeUser} />} />
                     <Route path="vouchers" element={<VouchersPage user={storeUser} />} />
+                    <Route
+                      path="ai-agents"
+                      element={
+                        storeUser.role === 'Staff' ? (
+                          <Navigate to="/store/pos" replace />
+                        ) : (
+                          <AiAgentCenterPage user={storeUser} />
+                        )
+                      }
+                    />
                     <Route
                       path="*"
                       element={

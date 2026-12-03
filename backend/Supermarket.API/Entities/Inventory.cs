@@ -109,3 +109,54 @@ public class StockAuditItem
     [MaxLength(300)]
     public string? Reason { get; set; }
 }
+
+public class GoodsReceiptRequest
+{
+    public int Id { get; set; }
+
+    [Required, MaxLength(50)]
+    public string ReceiptCode { get; set; } = string.Empty;
+
+    public int BranchId { get; set; }
+    public Branch Branch { get; set; } = null!;
+
+    public int ProductId { get; set; }
+    public Product Product { get; set; } = null!;
+
+    [Required, MaxLength(50)]
+    public string BatchCode { get; set; } = string.Empty;
+
+    public DateTime ManufactureDate { get; set; }
+    public DateTime ExpiryDate { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal ImportPrice { get; set; }
+
+    public int Quantity { get; set; }
+
+    [MaxLength(150)]
+    public string? SupplierName { get; set; }
+
+    [MaxLength(80)]
+    public string? DocumentNumber { get; set; }
+
+    [MaxLength(400)]
+    public string? Note { get; set; }
+
+    public GoodsReceiptStatus Status { get; set; } = GoodsReceiptStatus.PendingApproval;
+
+    public int CreatedByUserId { get; set; }
+    public User CreatedByUser { get; set; } = null!;
+
+    public int? ApprovedByUserId { get; set; }
+    public User? ApprovedByUser { get; set; }
+
+    [MaxLength(400)]
+    public string? ReviewNote { get; set; }
+
+    public int? CreatedBatchId { get; set; }
+    public InventoryBatch? CreatedBatch { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ReviewedAt { get; set; }
+}

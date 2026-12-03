@@ -14,14 +14,16 @@ export const UsersPage: React.FC = () => {
   const [branches, setBranches] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [filterRole, setFilterRole] = useState('');
+  const [filterBranchId, setFilterBranchId] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const [form, setForm] = useState({
     fullName: '',
+    username: '',
     phoneNumber: '',
     email: '',
-    password: '123456',
+    password: '',
     role: 3, // Staff
     branchId: 1,
   });
@@ -64,28 +66,27 @@ export const UsersPage: React.FC = () => {
     e.preventDefault();
     setCreating(true);
     try {
-      const regRes = await api.post('/auth/register', {
+      const cleanUser = form.username.trim().toLowerCase();
+      const suffix = Number(form.role) === 2 ? '.ql' : '.nv';
+      const normalizedUsername = cleanUser.includes('.') ? cleanUser : `${cleanUser}${suffix}`;
+      const baseName = normalizedUsername.split('.')[0];
+
+      await api.post('/auth/users', {
         fullName: form.fullName,
+        username: normalizedUsername,
         phoneNumber: form.phoneNumber,
-        password: form.password,
+        password: form.password.trim() || `${baseName}1@`,
         email: form.email || null,
-        branchId: form.role === 1 ? null : Number(form.branchId),
-        preferenceTags: null,
+        role: Number(form.role),
+        branchId: Number(form.role) === 1 ? null : Number(form.branchId),
       });
-      const createdId = regRes.data.user.id;
-      if (Number(form.role) !== 4) {
-        await api.put(`/auth/users/${createdId}/role`, {
-          role: Number(form.role),
-          branchId: Number(form.role) === 1 ? null : Number(form.branchId),
-          isActive: true,
-        });
-      }
       setModalOpen(false);
       setForm({
         fullName: '',
+        username: '',
         phoneNumber: '',
         email: '',
-        password: '123456',
+        password: '',
         role: 3,
         branchId: branches[0]?.id || 1,
       });
@@ -97,13 +98,17 @@ export const UsersPage: React.FC = () => {
     }
   };
 
-  const filtered = users.filter((u) => {
+  const staffUsers = users.filter((u) => u.role !== 'Customer');
+
+  const filtered = staffUsers.filter((u) => {
     const matchText =
       u.fullName.toLowerCase().includes(search.toLowerCase()) ||
+      (u.username || '').toLowerCase().includes(search.toLowerCase()) ||
       u.phoneNumber.includes(search) ||
       (u.email || '').toLowerCase().includes(search.toLowerCase());
     const matchRole = !filterRole || u.role === filterRole;
-    return matchText && matchRole;
+    const matchBranch = !filterBranchId || String(u.branchId ?? '') === filterBranchId;
+    return matchText && matchRole && matchBranch;
   });
 
   return (
@@ -111,16 +116,28 @@ export const UsersPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-baseline gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-zinc-950">Nhân sự & Phân quyền</h1>
-          <span className="text-xs font-medium text-zinc-400">{users.length} tài khoản</span>
+          <span className="text-xs font-medium text-zinc-400">{staffUsers.length} nhân sự</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm họ tên, SĐT, email..."
+            placeholder="Tìm họ tên, username, SĐT..."
             className="h-9 w-52 px-3.5 rounded-lg bg-white border border-zinc-200 text-xs outline-none focus:border-zinc-900"
           />
+          <select
+            value={filterBranchId}
+            onChange={(e) => setFilterBranchId(e.target.value)}
+            className="h-9 px-3 rounded-lg bg-white border border-zinc-200 text-xs font-medium text-zinc-700 outline-none"
+          >
+            <option value="">Tất cả chi nhánh</option>
+            {branches.map((b) => (
+              <option key={b.id} value={String(b.id)}>
+                {b.code} — {b.name}
+              </option>
+            ))}
+          </select>
           <select
             value={filterRole}
             onChange={(e) => setFilterRole(e.target.value)}
@@ -130,7 +147,6 @@ export const UsersPage: React.FC = () => {
             <option value="Admin">Admin</option>
             <option value="StoreManager">StoreManager</option>
             <option value="Staff">Staff</option>
-            <option value="Customer">Customer</option>
           </select>
           <button
             onClick={() => setModalOpen(true)}
@@ -147,6 +163,7 @@ export const UsersPage: React.FC = () => {
             <thead className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider border-b border-zinc-100">
               <tr>
                 <th className="px-6 py-3.5">Họ và tên</th>
+                <th className="px-4 py-3.5">Tên đăng nhập</th>
                 <th className="px-4 py-3.5">Số điện thoại</th>
                 <th className="px-4 py-3.5">Email</th>
                 <th className="px-4 py-3.5">Vai trò (RBAC)</th>
@@ -158,11 +175,12 @@ export const UsersPage: React.FC = () => {
               {filtered.map((u) => (
                 <tr key={u.id} className="hover:bg-zinc-50/70 transition-colors">
                   <td className="px-6 py-3.5 font-medium text-zinc-950">{u.fullName}</td>
+                  <td className="px-4 py-3.5 font-mono text-xs font-semibold text-zinc-800">{u.username || '—'}</td>
                   <td className="px-4 py-3.5 font-mono text-xs text-zinc-600">{u.phoneNumber}</td>
                   <td className="px-4 py-3.5 text-xs text-zinc-400">{u.email || '—'}</td>
                   <td className="px-4 py-3.5">
                     <select
-                      value={ROLE_VALUES[u.role] || 4}
+                      value={ROLE_VALUES[u.role] || 3}
                       onChange={(e) =>
                         updateUser(
                           u.id,
@@ -176,7 +194,6 @@ export const UsersPage: React.FC = () => {
                       <option value={1}>Admin</option>
                       <option value={2}>StoreManager</option>
                       <option value={3}>Staff</option>
-                      <option value={4}>Customer</option>
                     </select>
                   </td>
                   <td className="px-4 py-3.5">
@@ -253,6 +270,26 @@ export const UsersPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
+                  <label className="block text-xs font-medium text-zinc-600 mb-1">
+                    Tên đăng nhập (.ql / .nv)
+                  </label>
+                  <input
+                    value={form.username}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const base = val.trim().toLowerCase().split('.')[0];
+                      setForm({
+                        ...form,
+                        username: val,
+                        password: base ? `${base}1@` : '',
+                      });
+                    }}
+                    placeholder={form.role === 2 ? 'binh.ql' : 'binh.nv'}
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono"
+                    required
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-medium text-zinc-600 mb-1">Số điện thoại</label>
                   <input
                     value={form.phoneNumber}
@@ -262,27 +299,29 @@ export const UsersPage: React.FC = () => {
                     required
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-zinc-600 mb-1">Mật khẩu khởi tạo</label>
                   <input
                     type="text"
                     value={form.password}
                     onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    placeholder="tên1@"
                     className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono"
-                    required
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Email (tùy chọn)</label>
-                <input
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="nhanvien@winmart-dn.vn"
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm"
-                />
+                <div>
+                  <label className="block text-xs font-medium text-zinc-600 mb-1">Email (tùy chọn)</label>
+                  <input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    placeholder="nhanvien@winmart-dn.vn"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

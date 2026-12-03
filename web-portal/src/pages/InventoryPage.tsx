@@ -1,19 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api, formatDate, formatVnd } from '../services/api';
+import { createRealtimeConnection } from '../services/realtime';
 import { UserProfile } from '../store/authStore';
 
 export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
-  const [tab, setTab] = useState<'batches' | 'audits' | 'history'>('batches');
+  const [tab, setTab] = useState<'batches' | 'receipts' | 'audits' | 'history'>('batches');
   const [batches, setBatches] = useState<any[]>([]);
+  const [receipts, setReceipts] = useState<any[]>([]);
   const [audits, setAudits] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
   const [filterBranchId, setFilterBranchId] = useState<string>('');
   const [onlyNearExpiry, setOnlyNearExpiry] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [reviewingId, setReviewingId] = useState<number | null>(null);
 
-  // Import modal
+  // Import / Goods Receipt modal
   const [showImport, setShowImport] = useState(false);
   const [importForm, setImportForm] = useState({
     branchId: user.branchId || 1,
@@ -23,6 +27,8 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     expiryDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
     importPrice: 35000,
     quantity: 30,
+    supplierName: 'Công ty Nông sản Sạch Đà Lạt',
+    documentNumber: `HD-${Date.now().toString().slice(-5)}`,
     note: '',
   });
 
@@ -63,8 +69,12 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     setTransactions(tRes.data);
 
     if (canManage) {
-      const aRes = await api.get('/inventory/audits', { params: { branchId: branchParam } });
+      const [aRes, rRes] = await Promise.all([
+        api.get('/inventory/audits', { params: { branchId: branchParam } }),
+        api.get('/inventory/receipts', { params: { branchId: branchParam } }),
+      ]);
       setAudits(aRes.data);
+      setReceipts(rRes.data);
     }
   };
 
@@ -72,21 +82,93 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     loadAll();
   }, [onlyNearExpiry, filterBranchId]);
 
+  useEffect(() => {
+    const disconnect = createRealtimeConnection({
+      isAdmin: user.role === 'Admin',
+      branchId: user.role !== 'Admin' ? user.branchId || undefined : undefined,
+      onReceiptUpdated: () => loadAll(),
+      onStockUpdated: () => loadAll(),
+    });
+    return disconnect;
+  }, [user.role, user.branchId, onlyNearExpiry, filterBranchId]);
+
+  const showTempNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 5500);
+  };
+
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.post('/inventory/import', {
-        ...importForm,
-        branchId: Number(importForm.branchId),
-        productId: Number(importForm.productId),
-        importPrice: Number(importForm.importPrice),
-        quantity: Number(importForm.quantity),
-      });
+      if (user.role === 'Admin') {
+        await api.post('/inventory/import', {
+          ...importForm,
+          branchId: Number(importForm.branchId),
+          productId: Number(importForm.productId),
+          importPrice: Number(importForm.importPrice),
+          quantity: Number(importForm.quantity),
+        });
+        showTempNotice('Admin đã nhập trực tiếp lô hàng mới vào kho FEFO.');
+      } else {
+        const { data } = await api.post('/inventory/receipts', {
+          branchId: Number(importForm.branchId),
+          productId: Number(importForm.productId),
+          batchCode: importForm.batchCode,
+          manufactureDate: importForm.manufactureDate,
+          expiryDate: importForm.expiryDate,
+          importPrice: Number(importForm.importPrice),
+          quantity: Number(importForm.quantity),
+          supplierName: importForm.supplierName || null,
+          documentNumber: importForm.documentNumber || null,
+          note: importForm.note || null,
+        });
+        showTempNotice(
+          `Đã lập phiếu nhập kho ${data.receiptCode}. Vui lòng chờ quản lý còn lại của chi nhánh kiểm tra và phê duyệt.`
+        );
+        setTab('receipts');
+      }
       setShowImport(false);
-      setImportForm((f) => ({ ...f, batchCode: `LOT-${Date.now().toString().slice(-6)}`, note: '' }));
+      setImportForm((f) => ({
+        ...f,
+        batchCode: `LOT-${Date.now().toString().slice(-6)}`,
+        documentNumber: `HD-${Date.now().toString().slice(-5)}`,
+        note: '',
+      }));
       loadAll();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'Nhập lô hàng thất bại.');
+      alert(err.response?.data?.error || 'Lập phiếu / nhập lô hàng thất bại.');
+    }
+  };
+
+  const handleApproveReceipt = async (r: any) => {
+    setReviewingId(r.id);
+    try {
+      await api.post(`/inventory/receipts/${r.id}/approve`, {
+        reviewNote: 'Đã kiểm tra đủ chứng từ nhập kho và đồng ý nhập lô',
+      });
+      showTempNotice(`Đã duyệt phiếu ${r.receiptCode} và cộng ${r.quantity} sản phẩm vào kho FEFO.`);
+      loadAll();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Phê duyệt phiếu nhập thất bại.');
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const handleRejectReceipt = async (r: any) => {
+    const reason = window.prompt(`Nhập lý do từ chối phiếu ${r.receiptCode}:`, 'Sai lệch chứng từ / đơn giá');
+    if (reason === null) return;
+    setReviewingId(r.id);
+    try {
+      await api.post(`/inventory/receipts/${r.id}/reject`, {
+        reviewNote: reason.trim() || 'Từ chối chứng từ nhập kho',
+      });
+      showTempNotice(`Đã từ chối phiếu nhập ${r.receiptCode}.`);
+      loadAll();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Từ chối phiếu nhập thất bại.');
+    } finally {
+      setReviewingId(null);
     }
   };
 
@@ -143,13 +225,21 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
   };
 
+  const pendingReceiptCount = receipts.filter((r) => r.status === 'PendingApproval').length;
+
   return (
     <div className="space-y-6">
+      {notice && (
+        <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+          {notice}
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-6">
           <h1 className="text-2xl font-bold tracking-tight text-zinc-950">Kho hàng FEFO</h1>
-          <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg">
             <button
               onClick={() => setTab('batches')}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
@@ -158,6 +248,21 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
             >
               Lô tồn kho ({batches.length})
             </button>
+            {canManage && (
+              <button
+                onClick={() => setTab('receipts')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  tab === 'receipts' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
+                }`}
+              >
+                <span>Phiếu nhập chờ duyệt</span>
+                {pendingReceiptCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+                    {pendingReceiptCount}
+                  </span>
+                )}
+              </button>
+            )}
             {canManage && (
               <button
                 onClick={() => setTab('audits')}
@@ -213,7 +318,7 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               onClick={() => setShowImport(true)}
               className="h-9 px-4 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer"
             >
-              Nhập lô mới
+              {user.role === 'Admin' ? 'Nhập lô mới' : 'Lập phiếu nhập kho'}
             </button>
           )}
         </div>
@@ -298,7 +403,103 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
         </div>
       )}
 
-      {/* TAB 2: AUDITS */}
+      {/* TAB 2: DUAL-APPROVAL GOODS RECEIPTS */}
+      {tab === 'receipts' && canManage && (
+        <div className="space-y-3">
+          {receipts.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-zinc-200/80 p-12 text-center text-xs text-zinc-400">
+              Chưa có phiếu nhập kho nào.
+            </div>
+          ) : (
+            receipts.map((r) => {
+              const isCreator = r.createdByUserId === user.id;
+              const isPending = r.status === 'PendingApproval';
+              return (
+                <div
+                  key={r.id}
+                  className="bg-white rounded-2xl border border-zinc-200/80 p-5 flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="space-y-1.5 min-w-[280px] flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-zinc-950">{r.receiptCode}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          isPending
+                            ? 'bg-amber-50 text-amber-700'
+                            : r.status === 'Approved'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {isPending ? 'Chờ quản lý duyệt' : r.status === 'Approved' ? 'Đã duyệt & Nhập kho' : 'Từ chối'}
+                      </span>
+                      <span className="text-xs text-zinc-400">· {r.branchName}</span>
+                    </div>
+
+                    <p className="text-sm font-semibold text-zinc-950">
+                      {r.productName} — SL: {r.quantity} · Giá nhập: {formatVnd(r.importPrice)} · Lô{' '}
+                      <span className="font-mono text-xs text-zinc-600">{r.batchCode}</span>
+                    </p>
+
+                    <p className="text-xs text-zinc-500">
+                      HSD: {formatDate(r.expiryDate)}
+                      {r.supplierName ? ` · NCC: ${r.supplierName}` : ''}
+                      {r.documentNumber ? ` · CT: ${r.documentNumber}` : ''}
+                    </p>
+
+                    <p className="text-xs text-zinc-500">
+                      Người lập: <b className="text-zinc-800">{r.createdByName}</b>{' '}
+                      {r.createdByUsername ? <span className="font-mono text-zinc-400">({r.createdByUsername})</span> : null}
+                      {r.approvedByName && (
+                        <>
+                          {' '}· Người duyệt: <b className="text-zinc-800">{r.approvedByName}</b>{' '}
+                          {r.approvedByUsername ? <span className="font-mono text-zinc-400">({r.approvedByUsername})</span> : null}
+                        </>
+                      )}
+                    </p>
+
+                    {r.note && <p className="text-xs text-zinc-400">Ghi chú lập: {r.note}</p>}
+                    {r.reviewNote && <p className="text-xs text-zinc-600">Ghi chú duyệt: {r.reviewNote}</p>}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isPending ? (
+                      isCreator ? (
+                        <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+                          Chờ quản lý còn lại duyệt
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => handleRejectReceipt(r)}
+                            disabled={reviewingId === r.id}
+                            className="px-3.5 py-2 rounded-lg border border-zinc-200 hover:border-red-600 hover:text-red-600 text-xs font-semibold text-zinc-600 transition cursor-pointer disabled:opacity-50"
+                          >
+                            Từ chối
+                          </button>
+                          <button
+                            onClick={() => handleApproveReceipt(r)}
+                            disabled={reviewingId === r.id}
+                            className="px-4 py-2 rounded-lg bg-zinc-950 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                          >
+                            {reviewingId === r.id ? 'Đang xử lý...' : 'Duyệt & Nhập kho'}
+                          </button>
+                        </>
+                      )
+                    ) : (
+                      <span className="text-xs text-zinc-400">
+                        {r.reviewedAt ? formatDate(r.reviewedAt) : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: AUDITS */}
       {tab === 'audits' && canManage && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 overflow-hidden">
@@ -449,7 +650,9 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               onSubmit={handleImport}
               className="bg-white rounded-2xl border border-zinc-200 shadow-2xl w-full max-w-lg p-6 space-y-4"
             >
-              <h2 className="text-lg font-bold text-zinc-950">Nhập lô hàng mới</h2>
+              <h2 className="text-lg font-bold text-zinc-950">
+                {user.role === 'Admin' ? 'Nhập lô hàng mới' : 'Lập phiếu nhập kho (Cần quản lý thứ 2 duyệt)'}
+              </h2>
 
               {user.role === 'Admin' && (
                 <div>
@@ -540,6 +743,37 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-600 mb-1">Nhà cung cấp</label>
+                  <input
+                    value={importForm.supplierName}
+                    onChange={(e) => setImportForm({ ...importForm, supplierName: e.target.value })}
+                    placeholder="Tên nhà cung cấp..."
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-600 mb-1">Số chứng từ / Hóa đơn</label>
+                  <input
+                    value={importForm.documentNumber}
+                    onChange={(e) => setImportForm({ ...importForm, documentNumber: e.target.value })}
+                    placeholder="HD-..."
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">Ghi chú nhập kho</label>
+                <input
+                  value={importForm.note}
+                  onChange={(e) => setImportForm({ ...importForm, note: e.target.value })}
+                  placeholder="Ghi chú kiểm tra lô hàng..."
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm"
+                />
+              </div>
+
               <div className="pt-3 border-t border-zinc-100 flex justify-end gap-2">
                 <button
                   type="button"
@@ -552,7 +786,7 @@ export const InventoryPage: React.FC<{ user: UserProfile }> = ({ user }) => {
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-zinc-950 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Xác nhận nhập kho
+                  {user.role === 'Admin' ? 'Xác nhận nhập kho' : 'Gửi phiếu chờ quản lý duyệt'}
                 </button>
               </div>
             </motion.form>

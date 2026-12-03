@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Supermarket.API.Data;
 using Supermarket.API.DTOs;
 using Supermarket.API.Entities;
+using Supermarket.API.Hubs;
 using Supermarket.API.Repositories;
 
 namespace Supermarket.API.Services;
@@ -20,12 +22,18 @@ public class OrderService : IOrderService
     private readonly AppDbContext _context;
     private readonly IUnitOfWork _uow;
     private readonly IInventoryService _inventoryService;
+    private readonly IHubContext<RealtimeHub> _hubContext;
 
-    public OrderService(AppDbContext context, IUnitOfWork uow, IInventoryService inventoryService)
+    public OrderService(
+        AppDbContext context,
+        IUnitOfWork uow,
+        IInventoryService inventoryService,
+        IHubContext<RealtimeHub> hubContext)
     {
         _context = context;
         _uow = uow;
         _inventoryService = inventoryService;
+        _hubContext = hubContext;
     }
 
     public async Task<OrderDto> CreateOrderAsync(CreateOrderRequest request, int? actorUserId, UserRole actorRole)
@@ -38,20 +46,19 @@ public class OrderService : IOrderService
         if (!branch.IsActive)
             throw new InvalidOperationException("Chi nhánh này hiện đang tạm ngưng hoạt động.");
 
-        string? customerPhone = request.CustomerPhone?.Trim();
+        string? customerPhone = PhoneNormalizer.Normalize(request.CustomerPhone);
         int? customerUserId = null;
         int? staffUserId = null;
 
         if (actorRole == UserRole.Customer && actorUserId.HasValue)
         {
             customerUserId = actorUserId;
-            if (string.IsNullOrWhiteSpace(customerPhone))
-            {
-                customerPhone = await _context.Users
-                    .Where(u => u.Id == actorUserId.Value)
-                    .Select(u => u.PhoneNumber)
-                    .FirstOrDefaultAsync();
-            }
+            // Always credit loyalty to the logged-in customer's registered phone number
+            var registeredPhone = await _context.Users
+                .Where(u => u.Id == actorUserId.Value)
+                .Select(u => u.PhoneNumber)
+                .FirstOrDefaultAsync();
+            customerPhone = PhoneNormalizer.Normalize(registeredPhone) ?? customerPhone;
         }
         else if (actorUserId.HasValue)
         {
@@ -65,7 +72,10 @@ public class OrderService : IOrderService
             }
         }
 
-        // Retry loop for Optimistic Concurrency on InventoryBatch.RowVersion
+        // POS is paid immediately; Online prepaid (BankTransfer/VietQR, Card, EWallet) is paid immediately;
+        // Online Cash (COD) awards points when marked Completed upon delivery!
+        bool isPaidImmediately = request.Channel == OrderChannel.POS || request.PaymentMethod != PaymentMethod.Cash;
+
         const int maxRetries = 3;
         for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
@@ -203,6 +213,11 @@ public class OrderService : IOrderService
                         _context.CustomerLoyalties.Add(loyalty);
                         await _context.SaveChangesAsync();
                     }
+                    else if (customerUserId.HasValue && !loyalty.UserId.HasValue)
+                    {
+                        loyalty.UserId = customerUserId;
+                        loyalty.UpdatedAt = DateTime.UtcNow;
+                    }
 
                     if (request.PointsToRedeem > 0)
                     {
@@ -224,10 +239,12 @@ public class OrderService : IOrderService
                 _context.Orders.Add(order);
                 await _context.SaveChangesAsync();
 
+                int netPointsDelta = 0;
                 if (loyalty != null)
                 {
                     if (pointsRedeemed > 0)
                     {
+                        netPointsDelta -= pointsRedeemed;
                         _context.PointTransactions.Add(new PointTransaction
                         {
                             CustomerLoyaltyId = loyalty.Id,
@@ -235,35 +252,49 @@ public class OrderService : IOrderService
                             TransactionType = PointTransactionType.Redeem,
                             PointsChange = -pointsRedeemed,
                             BalanceAfter = loyalty.PointsBalance,
-                            Description = $"Đổi điểm cho đơn {order.OrderCode}"
+                            Description = $"Đổi điểm cho đơn {order.Channel} {order.OrderCode}"
                         });
                     }
 
-                    if (order.PointsEarned > 0)
+                    if (isPaidImmediately)
                     {
-                        loyalty.PointsBalance += order.PointsEarned;
                         loyalty.TotalSpent += order.TotalAmount;
-                        loyalty.Tier = loyalty.TotalSpent >= 10000000 ? "Platinum"
-                            : loyalty.TotalSpent >= 5000000 ? "Gold"
-                            : loyalty.TotalSpent >= 2000000 ? "Silver" : "Bronze";
+                        loyalty.Tier = CalculateTier(loyalty.TotalSpent);
                         loyalty.UpdatedAt = DateTime.UtcNow;
 
-                        _context.PointTransactions.Add(new PointTransaction
+                        if (order.PointsEarned > 0)
                         {
-                            CustomerLoyaltyId = loyalty.Id,
-                            OrderId = order.Id,
-                            TransactionType = PointTransactionType.Earn,
-                            PointsChange = order.PointsEarned,
-                            BalanceAfter = loyalty.PointsBalance,
-                            Description = $"Tích điểm từ đơn {order.Channel} {order.OrderCode}"
-                        });
+                            loyalty.PointsBalance += order.PointsEarned;
+                            netPointsDelta += order.PointsEarned;
+
+                            _context.PointTransactions.Add(new PointTransaction
+                            {
+                                CustomerLoyaltyId = loyalty.Id,
+                                OrderId = order.Id,
+                                TransactionType = PointTransactionType.Earn,
+                                PointsChange = order.PointsEarned,
+                                BalanceAfter = loyalty.PointsBalance,
+                                Description = $"Tích điểm thanh toán {order.Channel} ({order.PaymentMethod}) {order.OrderCode}"
+                            });
+                        }
                     }
 
                     await _context.SaveChangesAsync();
                 }
 
                 await _uow.CommitTransactionAsync();
-                return await GetOrderByIdAsync(order.Id);
+
+                var dto = await GetOrderByIdAsync(order.Id);
+
+                // Real-time SignalR Broadcast (non-blocking)
+                await BroadcastOrderAndLoyaltyEventsAsync(
+                    dto,
+                    loyalty,
+                    netPointsDelta,
+                    isNewOrder: true,
+                    isPaid: isPaidImmediately);
+
+                return dto;
             }
             catch (DbUpdateConcurrencyException) when (attempt < maxRetries)
             {
@@ -282,6 +313,7 @@ public class OrderService : IOrderService
 
     public async Task<List<OrderDto>> GetOrdersAsync(int? branchId, OrderChannel? channel, OrderStatus? status, int? customerUserId, string? customerPhone)
     {
+        var normalizedPhone = PhoneNormalizer.Normalize(customerPhone);
         var query = _context.Orders
             .Include(o => o.Branch)
             .Include(o => o.Items)
@@ -293,11 +325,11 @@ public class OrderService : IOrderService
             query = query.Where(o => o.Channel == channel.Value);
         if (status.HasValue)
             query = query.Where(o => o.Status == status.Value);
-        if (customerUserId.HasValue || !string.IsNullOrWhiteSpace(customerPhone))
+        if (customerUserId.HasValue || !string.IsNullOrWhiteSpace(normalizedPhone))
         {
             query = query.Where(o =>
                 (customerUserId.HasValue && o.CustomerUserId == customerUserId.Value) ||
-                (!string.IsNullOrWhiteSpace(customerPhone) && o.CustomerPhone == customerPhone));
+                (!string.IsNullOrWhiteSpace(normalizedPhone) && o.CustomerPhone == normalizedPhone));
         }
 
         var orders = await query.OrderByDescending(o => o.CreatedAt).Take(100).ToListAsync();
@@ -323,18 +355,113 @@ public class OrderService : IOrderService
             .FirstOrDefaultAsync(o => o.Id == orderId)
             ?? throw new KeyNotFoundException("Không tìm thấy đơn hàng.");
 
+        var previousStatus = order.Status;
         order.Status = request.Status;
         if (!string.IsNullOrWhiteSpace(request.Note))
             order.Note = request.Note;
         order.UpdatedAt = DateTime.UtcNow;
 
+        CustomerLoyalty? loyalty = null;
+        int loyaltyDelta = 0;
+
+        var normalizedPhone = PhoneNormalizer.Normalize(order.CustomerPhone);
+        if (!string.IsNullOrWhiteSpace(normalizedPhone))
+        {
+            loyalty = await _context.CustomerLoyalties
+                .FirstOrDefaultAsync(cl => cl.PhoneNumber == normalizedPhone);
+
+            // When COD Online order is marked Completed -> award loyalty points now (if not already awarded)
+            if (request.Status == OrderStatus.Completed && previousStatus != OrderStatus.Completed)
+            {
+                bool alreadyAwarded = await _context.PointTransactions
+                    .AnyAsync(pt => pt.OrderId == order.Id && pt.TransactionType == PointTransactionType.Earn);
+
+                if (!alreadyAwarded)
+                {
+                    if (loyalty == null)
+                    {
+                        loyalty = new CustomerLoyalty
+                        {
+                            PhoneNumber = normalizedPhone,
+                            UserId = order.CustomerUserId,
+                            CustomerName = $"Khách thành viên ({normalizedPhone})",
+                            PointsBalance = 0,
+                            TotalSpent = 0,
+                            Tier = "Bronze"
+                        };
+                        _context.CustomerLoyalties.Add(loyalty);
+                        await _context.SaveChangesAsync();
+                    }
+
+                    loyalty.TotalSpent += order.TotalAmount;
+                    loyalty.Tier = CalculateTier(loyalty.TotalSpent);
+                    loyalty.UpdatedAt = DateTime.UtcNow;
+
+                    if (order.PointsEarned > 0)
+                    {
+                        loyalty.PointsBalance += order.PointsEarned;
+                        loyaltyDelta = order.PointsEarned;
+                        _context.PointTransactions.Add(new PointTransaction
+                        {
+                            CustomerLoyaltyId = loyalty.Id,
+                            OrderId = order.Id,
+                            TransactionType = PointTransactionType.Earn,
+                            PointsChange = order.PointsEarned,
+                            BalanceAfter = loyalty.PointsBalance,
+                            Description = $"Tích điểm hoàn tất thanh toán COD {order.OrderCode}"
+                        });
+                    }
+                }
+            }
+            // If order gets Cancelled -> reverse earned points and refund redeemed points
+            else if (request.Status == OrderStatus.Cancelled && previousStatus != OrderStatus.Cancelled && loyalty != null)
+            {
+                var orderTx = await _context.PointTransactions
+                    .Where(pt => pt.OrderId == order.Id)
+                    .ToListAsync();
+
+                int netPreviouslyApplied = orderTx.Sum(t => t.PointsChange);
+                if (netPreviouslyApplied != 0)
+                {
+                    int adjustment = -netPreviouslyApplied;
+                    loyalty.PointsBalance = Math.Max(0, loyalty.PointsBalance + adjustment);
+                    if (orderTx.Any(t => t.TransactionType == PointTransactionType.Earn))
+                    {
+                        loyalty.TotalSpent = Math.Max(0, loyalty.TotalSpent - order.TotalAmount);
+                        loyalty.Tier = CalculateTier(loyalty.TotalSpent);
+                    }
+                    loyalty.UpdatedAt = DateTime.UtcNow;
+                    loyaltyDelta = adjustment;
+
+                    _context.PointTransactions.Add(new PointTransaction
+                    {
+                        CustomerLoyaltyId = loyalty.Id,
+                        OrderId = order.Id,
+                        TransactionType = PointTransactionType.Adjust,
+                        PointsChange = adjustment,
+                        BalanceAfter = loyalty.PointsBalance,
+                        Description = $"Hoàn / điều chỉnh điểm do hủy đơn {order.OrderCode}"
+                    });
+                }
+            }
+        }
+
         await _context.SaveChangesAsync();
-        return MapOrderDto(order);
+
+        var dto = MapOrderDto(order);
+        await BroadcastOrderAndLoyaltyEventsAsync(
+            dto,
+            loyalty,
+            loyaltyDelta,
+            isNewOrder: false,
+            isPaid: request.Status == OrderStatus.Completed);
+
+        return dto;
     }
 
     public async Task<LoyaltyDto> GetLoyaltyByPhoneAsync(string phoneNumber)
     {
-        var phone = phoneNumber.Trim();
+        var phone = PhoneNormalizer.Normalize(phoneNumber) ?? phoneNumber.Trim();
         var loyalty = await _context.CustomerLoyalties
             .Include(cl => cl.PointTransactions)
             .FirstOrDefaultAsync(cl => cl.PhoneNumber == phone);
@@ -365,6 +492,73 @@ public class OrderService : IOrderService
                 )).ToList()
         );
     }
+
+    private async Task BroadcastOrderAndLoyaltyEventsAsync(
+        OrderDto order,
+        CustomerLoyalty? loyalty,
+        int pointsDelta,
+        bool isNewOrder,
+        bool isPaid)
+    {
+        try
+        {
+            var eventName = isNewOrder ? "OrderCreated" : "OrderStatusUpdated";
+            await _hubContext.Clients.Group($"branch:{order.BranchId}").SendAsync(eventName, order);
+            await _hubContext.Clients.Group("admin").SendAsync(eventName, order);
+
+            if (isNewOrder)
+            {
+                await _hubContext.Clients.Group($"branch:{order.BranchId}").SendAsync("StockUpdated", new
+                {
+                    branchId = order.BranchId,
+                    orderCode = order.OrderCode
+                });
+            }
+
+            var phone = PhoneNormalizer.Normalize(order.CustomerPhone);
+            if (!string.IsNullOrEmpty(phone))
+            {
+                await _hubContext.Clients.Group($"phone:{phone}").SendAsync(eventName, order);
+
+                if (loyalty != null)
+                {
+                    var message = pointsDelta > 0
+                        ? $"Bạn vừa nhận +{pointsDelta} điểm thưởng từ đơn {order.Channel} {order.OrderCode} (Số dư: {loyalty.PointsBalance} điểm)"
+                        : pointsDelta < 0
+                            ? $"Đã cập nhật {pointsDelta} điểm từ đơn {order.Channel} {order.OrderCode} (Số dư: {loyalty.PointsBalance} điểm)"
+                            : isPaid
+                                ? $"Đơn hàng {order.OrderCode} đã thanh toán thành công!"
+                                : $"Đơn hàng {order.OrderCode} đang ở trạng thái {order.Status}. Điểm sẽ được cộng ngay khi hoàn tất thanh toán.";
+
+                    var payload = new
+                    {
+                        phoneNumber = loyalty.PhoneNumber,
+                        pointsBalance = loyalty.PointsBalance,
+                        totalSpent = loyalty.TotalSpent,
+                        tier = loyalty.Tier,
+                        pointsDelta,
+                        orderCode = order.OrderCode,
+                        channel = order.Channel,
+                        status = order.Status,
+                        isPaid,
+                        message
+                    };
+
+                    await _hubContext.Clients.Group($"phone:{phone}").SendAsync("LoyaltyUpdated", payload);
+                    await _hubContext.Clients.Group($"branch:{order.BranchId}").SendAsync("LoyaltyUpdated", payload);
+                }
+            }
+        }
+        catch
+        {
+            // Real-time broadcast must never fail a committed order transaction
+        }
+    }
+
+    private static string CalculateTier(decimal totalSpent) =>
+        totalSpent >= 10000000 ? "Platinum"
+            : totalSpent >= 5000000 ? "Gold"
+            : totalSpent >= 2000000 ? "Silver" : "Bronze";
 
     private static OrderDto MapOrderDto(Order o) => new(
         o.Id, o.OrderCode, o.BranchId, o.Branch.Name,

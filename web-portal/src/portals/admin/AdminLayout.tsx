@@ -16,7 +16,9 @@ const ADMIN_NAV = [
   { to: '/admin/orders', label: 'Đơn hàng' },
   { to: '/admin/inventory', label: 'Kho FEFO' },
   { to: '/admin/vouchers', label: 'Khuyến mãi' },
+  { to: '/admin/ai-agents', label: 'AI Agents' },
   { to: '/admin/users', label: 'Nhân sự' },
+  { to: '/admin/customers', label: 'Khách hàng' },
 ];
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({ user, onLogout, children }) => {
@@ -44,13 +46,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ user, onLogout, childr
             </Link>
 
             {/* Horizontal Navigation */}
-            <nav className="hidden lg:flex items-center gap-1">
+            <nav className="hidden lg:flex items-center gap-0.5">
               {ADMIN_NAV.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) =>
-                    `relative px-3.5 py-2 text-[13px] font-medium transition-colors ${
+                    `relative px-2.5 py-2 text-[13px] font-medium whitespace-nowrap transition-colors ${
                       isActive ? 'text-zinc-950' : 'text-zinc-500 hover:text-zinc-900'
                     }`
                   }
@@ -73,8 +75,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ user, onLogout, childr
           </div>
 
           {/* Right User & Single Logout */}
-          <div className="flex items-center gap-5 shrink-0">
-            <div className="hidden xl:flex items-center gap-4 text-xs font-medium text-zinc-400 border-r border-zinc-200 pr-5">
+          <div className="flex items-center gap-4 shrink-0">
+            <div className="hidden 2xl:flex items-center gap-4 text-xs font-medium text-zinc-400 border-r border-zinc-200 pr-4 whitespace-nowrap">
               <Link to="/store/login" className="hover:text-zinc-900 transition-colors">
                 Cổng POS
               </Link>

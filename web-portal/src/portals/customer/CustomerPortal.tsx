@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ShoppingBag,
@@ -15,10 +14,16 @@ import {
   User,
   QrCode,
   CheckCircle2,
-  ArrowUpRight,
 } from 'lucide-react';
 import { api, formatDate, formatVnd } from '../../services/api';
-import { clearAuthSession, UserProfile } from '../../store/authStore';
+import { createRealtimeConnection } from '../../services/realtime';
+import {
+  clearAuthSession,
+  getAccessToken,
+  getRefreshToken,
+  saveAuthSession,
+  UserProfile,
+} from '../../store/authStore';
 import { CustomerAuthModal } from './CustomerAuthModal';
 import { LuxuryBackdrop } from '../../components/LuxuryBackdrop';
 import { VietQrPaymentCard } from '../../components/VietQrPaymentCard';
@@ -38,9 +43,10 @@ interface CartItem {
 }
 
 const DIET_GOALS = ['Eat Clean', 'Gia đình có trẻ nhỏ', 'Nấu ăn nhanh', 'Tiết kiệm'];
+const PROFILE_PREF_TAGS = ['Eat Clean', 'Gia đình có trẻ nhỏ', 'Nấu ăn nhanh', 'Bữa sáng', 'Salad', 'Tiết kiệm'];
 
 export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChange }) => {
-  const [tab, setTab] = useState<'shop' | 'ai' | 'cart' | 'member'>('shop');
+  const [tab, setTab] = useState<'shop' | 'ai' | 'cart' | 'member' | 'profile'>('shop');
   const [showAuth, setShowAuth] = useState(false);
   const [branches, setBranches] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -75,14 +81,64 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [mealPlan, setMealPlan] = useState<any>(null);
   const [loadingMeal, setLoadingMeal] = useState(false);
 
+  // Agent 1: Customer Shopping Agent state
+  const [agentMode, setAgentMode] = useState<'chat' | 'form'>('chat');
+  const [chatMessages, setChatMessages] = useState<
+    Array<{
+      role: 'user' | 'assistant';
+      content: string;
+      modelUsed?: string;
+      toolTraces?: Array<{ tool: string; summary: string; resultCount: number }>;
+      cartProposal?: {
+        items: Array<{
+          productId: number;
+          productName: string;
+          quantity: number;
+          unit: string;
+          unitPrice: number;
+          lineTotal: number;
+          stockAvailable: number;
+        }>;
+        voucherCode?: string | null;
+        voucherName?: string | null;
+        estimatedTotal: number;
+        estimatedDiscount: number;
+        recommendedPointsToRedeem: number;
+        note: string;
+      } | null;
+    }>
+  >([
+    {
+      role: 'assistant',
+      content:
+        'Xin chào! Tôi là AI Trợ lý mua sắm của WinMart. Bạn cần gợi ý thực đơn theo ngân sách, tìm hàng cận date ưu đãi hay áp mã giảm giá tối ưu? Hãy nhắn cho tôi nhé.',
+    },
+  ]);
+  const [chatInput, setChatInput] = useState('');
+  const [loadingChat, setLoadingChat] = useState(false);
+
   const [loyalty, setLoyalty] = useState<any>(null);
   const [myOrders, setMyOrders] = useState<any[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [toast, setToast] = useState<string>('');
+
+  // Personal Profile & Password state
+  const [profileName, setProfileName] = useState(user?.fullName || '');
+  const [profileEmail, setProfileEmail] = useState(user?.email || '');
+  const [profileBranchId, setProfileBranchId] = useState<number>(user?.branchId || 1);
+  const [profileTags, setProfileTags] = useState<string[]>(
+    user?.preferenceTags ? user.preferenceTags.split(',').map((t) => t.trim()).filter(Boolean) : []
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3500);
+    setTimeout(() => setToast(''), 4500);
   };
 
   useEffect(() => {
@@ -93,14 +149,19 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     });
   }, []);
 
-  useEffect(() => {
-    setCurrentPage(1);
+  const loadBranchCatalog = () => {
     if (!branchId) return;
     api
       .get(`/products/branch/${branchId}`, {
         params: { search: search || undefined, categoryId: selectedCategory || undefined },
       })
       .then((res) => setProducts(res.data));
+  };
+
+  useEffect(() => {
+    setCurrentPage(1);
+    if (!branchId) return;
+    loadBranchCatalog();
 
     api
       .post('/ai/recommend', {
@@ -143,8 +204,54 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   };
 
   useEffect(() => {
-    if (tab === 'member' && user) loadMemberData();
-  }, [tab, user]);
+    if (user) {
+      loadMemberData();
+      setProfileName(user.fullName || '');
+      setProfileEmail(user.email || '');
+      setProfileBranchId(user.branchId || branches[0]?.id || 1);
+      setProfileTags(
+        user.preferenceTags
+          ? user.preferenceTags.split(',').map((t) => t.trim()).filter(Boolean)
+          : []
+      );
+    }
+  }, [user?.id, tab]);
+
+  useEffect(() => {
+    const disconnect = createRealtimeConnection({
+      phoneNumber: user?.phoneNumber,
+      branchId,
+      onStatusChange: setRealtimeConnected,
+      onLoyaltyUpdated: (payload) => {
+        setLoyalty((prev: any) => ({
+          ...(prev || {}),
+          phoneNumber: payload.phoneNumber,
+          pointsBalance: payload.pointsBalance,
+          totalSpent: payload.totalSpent,
+          tier: payload.tier,
+        }));
+        loadMemberData();
+        if (payload.message) showToast(payload.message);
+      },
+      onOrderCreated: (order) => {
+        if (user) {
+          setMyOrders((prev) =>
+            prev.some((o) => o.id === order.id) ? prev : [order, ...prev]
+          );
+        }
+      },
+      onOrderStatusUpdated: (order) => {
+        if (user) {
+          setMyOrders((prev) => prev.map((o) => (o.id === order.id ? order : o)));
+          setSelectedOrder((prev: any) => (prev && prev.id === order.id ? order : prev));
+        }
+      },
+      onStockUpdated: () => {
+        loadBranchCatalog();
+      },
+    });
+    return disconnect;
+  }, [user?.phoneNumber, branchId]);
 
   const addToCart = (item: Omit<CartItem, 'quantity'>, qty = 1) => {
     if (item.stock <= 0) return;
@@ -211,7 +318,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       setPointsToRedeem(0);
       setDeliveryNote('');
       setCheckoutOpen(false);
-      showToast(`Đặt hàng thành công ${data.orderCode} (+${data.pointsEarned} điểm)`);
+      if (paymentMethod === 1) {
+        showToast(
+          `Đặt hàng COD thành công ${data.orderCode}. Điểm thưởng (+${data.pointsEarned} điểm) sẽ tự động cộng khi hoàn tất thanh toán!`
+        );
+      } else {
+        showToast(
+          `Thanh toán thành công ${data.orderCode}! Đã cộng +${data.pointsEarned} điểm vào thẻ thành viên.`
+        );
+      }
       setTab('member');
       loadMemberData();
     } catch (err: any) {
@@ -258,11 +373,136 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     setTab('cart');
   };
 
+  const handleSendShoppingMessage = async (presetText?: string) => {
+    const content = (presetText ?? chatInput).trim();
+    if (!content || loadingChat) return;
+
+    const nextHistory = [...chatMessages, { role: 'user' as const, content }];
+    setChatMessages(nextHistory);
+    if (!presetText) setChatInput('');
+    setLoadingChat(true);
+
+    try {
+      const { data } = await api.post('/ai/agents/shopping', {
+        branchId,
+        messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+        currentCartProductIds: cart.map((c) => c.productId),
+        customerPhone: user?.phoneNumber || null,
+      });
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: data.reply,
+          modelUsed: data.modelUsed,
+          toolTraces: data.toolTraces,
+          cartProposal: data.cartProposal,
+        },
+      ]);
+    } catch (err: any) {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: err.response?.data?.error || 'Không thể kết nối AI Trợ lý lúc này. Vui lòng thử lại.',
+        },
+      ]);
+    } finally {
+      setLoadingChat(false);
+    }
+  };
+
+  const handleApplyCartProposal = (proposal: NonNullable<(typeof chatMessages)[number]['cartProposal']>) => {
+    if (!proposal?.items?.length) return;
+    for (const ing of proposal.items) {
+      addToCart(
+        {
+          productId: ing.productId,
+          name: ing.productName,
+          unit: ing.unit,
+          price: ing.unitPrice,
+          stock: ing.stockAvailable,
+        },
+        ing.quantity
+      );
+    }
+    if (proposal.voucherCode) {
+      setVoucherCode(proposal.voucherCode);
+    }
+    if (user && proposal.recommendedPointsToRedeem > 0) {
+      setPointsToRedeem(proposal.recommendedPointsToRedeem);
+    }
+    showToast(
+      `Đã áp dụng ${proposal.items.length} sản phẩm` +
+        (proposal.voucherCode ? ` và mã ${proposal.voucherCode}` : '') +
+        ' vào giỏ hàng!'
+    );
+    setTab('cart');
+  };
+
   const handleLogout = () => {
     clearAuthSession('customer');
     onAuthChange(null);
     setLoyalty(null);
     setMyOrders([]);
+    setTab('shop');
+  };
+
+  const toggleProfileTag = (tag: string) => {
+    setProfileTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSavingProfile(true);
+    try {
+      const { data } = await api.put('/auth/profile', {
+        fullName: profileName,
+        email: profileEmail || null,
+        branchId: profileBranchId || null,
+        preferenceTags: profileTags.join(','),
+      });
+      const access = getAccessToken('customer') || '';
+      const refresh = getRefreshToken('customer') || '';
+      saveAuthSession('customer', access, refresh, data);
+      onAuthChange(data);
+      loadMemberData();
+      showToast('Đã cập nhật thông tin tài khoản!');
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Không thể cập nhật thông tin cá nhân.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      alert('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    if (newPassword.trim().length < 6) {
+      alert('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await api.put('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      showToast('Đổi mật khẩu thành công!');
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Đổi mật khẩu thất bại.');
+    } finally {
+      setChangingPassword(false);
+    }
   };
 
   const totalCartCount = cart.reduce((s, c) => s + c.quantity, 0);
@@ -277,7 +517,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
   const tabs = [
     { key: 'shop' as const, label: 'Mua sắm', icon: ShoppingBag },
-    { key: 'ai' as const, label: 'AI Thực đơn', icon: Sparkles },
+    { key: 'ai' as const, label: 'AI Trợ lý', icon: Sparkles },
     { key: 'cart' as const, label: 'Giỏ hàng', icon: ShoppingCart, badge: totalCartCount },
     { key: 'member' as const, label: 'Lịch sử', icon: CreditCard },
   ];
@@ -351,22 +591,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             })}
           </nav>
 
-          {/* Right User + Subtle Portal Link */}
+          {/* Right User (Opens Personal Profile & Loyalty) */}
           <div className="flex items-center gap-2.5">
-            <Link
-              to="/store/login"
-              className="hidden xl:inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-slate-900 transition"
-            >
-              Nội bộ <ArrowUpRight className="w-3.5 h-3.5" />
-            </Link>
             {user ? (
               <button
-                onClick={handleLogout}
-                title="Đăng xuất"
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 text-xs font-semibold transition cursor-pointer shrink-0"
+                onClick={() => setTab('profile')}
+                title="Thông tin tài khoản & Điểm tích lũy"
+                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer shrink-0 ${
+                  tab === 'profile'
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                }`}
               >
+                <User className="w-3.5 h-3.5 shrink-0" />
                 <span className="whitespace-nowrap">{user.fullName}</span>
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
               </button>
             ) : (
               <motion.button
@@ -430,7 +668,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     onClick={() => setTab('ai')}
                     className="px-6 py-3 rounded-full bg-white text-slate-900 font-bold text-sm shadow-2xl inline-flex items-center gap-2 cursor-pointer"
                   >
-                    <Sparkles className="w-4 h-4 text-rose-600" /> Lên thực đơn AI
+                    <Sparkles className="w-4 h-4 text-rose-600" /> Trò chuyện AI Trợ lý
                   </motion.button>
                 </div>
               </div>
@@ -608,145 +846,333 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             </motion.div>
           )}
 
-          {/* TAB 2: AI MEAL PLANNER */}
+          {/* TAB 2: AI SHOPPING AGENT + QUICK MEAL FORM */}
           {tab === 'ai' && (
             <motion.div
               key="tab-ai"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6"
+              className="space-y-5"
             >
-              <form
-                onSubmit={handleGenerateMealPlan}
-                className="lg:col-span-5 bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm space-y-5 h-fit"
-              >
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-slate-900">AI Trợ lý đi chợ</h2>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Tự động chọn nguyên liệu còn hàng tại <b>{activeBranch?.name}</b>.
+                  <h2 className="text-xl font-extrabold text-slate-900">AI Trợ lý mua sắm WinMart</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tra cứu tồn kho thực tế tại <b>{activeBranch?.name}</b>, mã giảm giá và thẻ tích điểm.
                   </p>
                 </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600">Ngân sách (VND)</label>
-                    <input
-                      type="number"
-                      min={50000}
-                      step={10000}
-                      value={budget}
-                      onChange={(e) => setBudget(Number(e.target.value))}
-                      className="w-full mt-1.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600">Số người ăn</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={servings}
-                      onChange={(e) => setServings(Number(e.target.value))}
-                      className="w-full mt-1.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-400"
-                    />
-                  </div>
+                <div className="inline-flex bg-white border border-slate-200/80 p-1 rounded-full">
+                  <button
+                    onClick={() => setAgentMode('chat')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                      agentMode === 'chat' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Trò chuyện AI Agent
+                  </button>
+                  <button
+                    onClick={() => setAgentMode('form')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                      agentMode === 'form' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Form Thực đơn nhanh
+                  </button>
                 </div>
+              </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Mục tiêu</label>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {DIET_GOALS.map((g) => (
+              {agentMode === 'chat' ? (
+                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col">
+                  {/* Quick Prompts */}
+                  <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap gap-2 bg-slate-50/60">
+                    {[
+                      'Gợi ý bữa tối Eat Clean cho 2 người ngân sách 180k kèm mã giảm giá',
+                      'Chi nhánh có sản phẩm nào cận date đang ưu đãi không?',
+                      'Lên combo bữa sáng nhanh dưới 120k và kiểm tra điểm của tôi',
+                    ].map((preset) => (
                       <button
-                        key={g}
-                        type="button"
-                        onClick={() => setDietGoal(g)}
-                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
-                          dietGoal === g ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                        }`}
+                        key={preset}
+                        onClick={() => handleSendShoppingMessage(preset)}
+                        disabled={loadingChat}
+                        className="px-3.5 py-1.5 rounded-full bg-white border border-slate-200 hover:border-slate-900 text-xs font-medium text-slate-700 transition cursor-pointer disabled:opacity-50"
                       >
-                        {g}
+                        {preset}
                       </button>
                     ))}
                   </div>
-                </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Ghi chú thêm</label>
-                  <input
-                    value={extraPrompt}
-                    onChange={(e) => setExtraPrompt(e.target.value)}
-                    placeholder="VD: Không ăn cay, ít dầu mỡ..."
-                    className="w-full mt-1.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-400"
-                  />
-                </div>
+                  {/* Conversation Stream */}
+                  <div className="p-6 space-y-5 max-h-[520px] overflow-y-auto">
+                    {chatMessages.map((msg, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex flex-col ${
+                          msg.role === 'user' ? 'items-end' : 'items-start'
+                        } space-y-2.5`}
+                      >
+                        <div
+                          className={`max-w-2xl rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-line ${
+                            msg.role === 'user'
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-slate-50 border border-slate-200/70 text-slate-800'
+                          }`}
+                        >
+                          {msg.content}
+                        </div>
 
-                <motion.button
-                  whileHover={{ scale: 1.01 }}
-                  whileTap={{ scale: 0.98 }}
-                  type="submit"
-                  disabled={loadingMeal}
-                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-rose-600 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
-                >
-                  {loadingMeal ? 'AI đang thiết kế thực đơn...' : 'Tạo thực đơn thông minh'}
-                </motion.button>
-              </form>
+                        {/* Tool Traces */}
+                        {msg.role === 'assistant' && msg.toolTraces && msg.toolTraces.length > 0 && (
+                          <div className="max-w-2xl flex flex-wrap items-center gap-1.5">
+                            {msg.modelUsed && (
+                              <span className="text-[11px] font-mono text-slate-400 mr-1">
+                                {msg.modelUsed}
+                              </span>
+                            )}
+                            {msg.toolTraces.map((tr, tIdx) => (
+                              <span
+                                key={tIdx}
+                                className="px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] text-slate-600"
+                              >
+                                <span className="font-mono text-slate-900">{tr.tool}</span> · {tr.summary}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
-              <div className="lg:col-span-7">
-                {!mealPlan ? (
-                  <div className="bg-white p-16 rounded-3xl border border-dashed border-slate-200 text-center text-slate-400 text-sm">
-                    Thực đơn AI và danh sách nguyên liệu 1 chạm sẽ hiển thị tại đây.
+                        {/* Interactive 1-Tap Cart & Voucher Proposal Card */}
+                        {msg.role === 'assistant' &&
+                          msg.cartProposal &&
+                          msg.cartProposal.items.length > 0 && (
+                            <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-bold uppercase tracking-wider text-rose-600">
+                                  Đề xuất giỏ hàng 1 chạm
+                                </span>
+                                <span className="text-xs text-slate-500">{msg.cartProposal.note}</span>
+                              </div>
+
+                              <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
+                                {msg.cartProposal.items.map((ing) => (
+                                  <div
+                                    key={ing.productId}
+                                    className="px-3.5 py-2.5 flex items-center justify-between text-xs"
+                                  >
+                                    <span className="text-slate-700 font-medium">
+                                      {ing.productName} × <b>{ing.quantity}</b> {ing.unit}
+                                    </span>
+                                    <span className="font-bold text-slate-900">
+                                      {formatVnd(ing.lineTotal)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                <div className="space-y-0.5 text-xs">
+                                  <p className="text-slate-600">
+                                    Tổng dự kiến:{' '}
+                                    <b className="text-slate-900 text-sm">
+                                      {formatVnd(msg.cartProposal.estimatedTotal)}
+                                    </b>
+                                    {msg.cartProposal.estimatedDiscount > 0 && (
+                                      <span className="ml-2 text-emerald-700 font-semibold">
+                                        (-{formatVnd(msg.cartProposal.estimatedDiscount)})
+                                      </span>
+                                    )}
+                                  </p>
+                                  {msg.cartProposal.voucherCode && (
+                                    <p className="text-emerald-700 font-medium">
+                                      Mã áp dụng: <span className="font-mono font-bold">{msg.cartProposal.voucherCode}</span>
+                                    </p>
+                                  )}
+                                  {msg.cartProposal.recommendedPointsToRedeem > 0 && user && (
+                                    <p className="text-slate-500">
+                                      Gợi ý dùng {msg.cartProposal.recommendedPointsToRedeem} điểm thưởng
+                                    </p>
+                                  )}
+                                </div>
+
+                                <motion.button
+                                  whileHover={{ scale: 1.02 }}
+                                  whileTap={{ scale: 0.97 }}
+                                  onClick={() => handleApplyCartProposal(msg.cartProposal!)}
+                                  className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md shadow-rose-600/20 cursor-pointer"
+                                >
+                                  Áp dụng giỏ hàng & mã giảm giá
+                                </motion.button>
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    ))}
+
+                    {loadingChat && (
+                      <p className="text-xs text-slate-400">
+                        AI Trợ lý đang kiểm tra tồn kho, voucher và điểm thưởng tại {activeBranch?.name}...
+                      </p>
+                    )}
                   </div>
-                ) : (
-                  <motion.div
-                    initial={{ opacity: 0, y: 14 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm space-y-6"
+
+                  {/* Chat Input */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendShoppingMessage();
+                    }}
+                    className="px-6 py-4 border-t border-slate-100 flex items-center gap-3 bg-slate-50/50"
+                  >
+                    <input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Nhập nhu cầu đi chợ (VD: Lẩu cuối tuần 4 người 300k, tìm đồ cận date...)"
+                      className="flex-1 h-11 px-4 rounded-full bg-white border border-slate-200 text-sm outline-none focus:border-slate-900"
+                    />
+                    <motion.button
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.97 }}
+                      type="submit"
+                      disabled={loadingChat || !chatInput.trim()}
+                      className="h-11 px-6 rounded-full bg-slate-900 hover:bg-rose-600 text-white text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                    >
+                      Gửi
+                    </motion.button>
+                  </form>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <form
+                    onSubmit={handleGenerateMealPlan}
+                    className="lg:col-span-5 bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm space-y-5 h-fit"
                   >
                     <div>
-                      <span className="text-[11px] font-mono text-slate-400">{mealPlan.modelUsed}</span>
-                      <h3 className="text-lg font-bold text-slate-900 mt-1">{mealPlan.summary}</h3>
+                      <h3 className="text-lg font-extrabold text-slate-900">Lên thực đơn theo ngân sách</h3>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Tự động chọn nguyên liệu còn hàng tại <b>{activeBranch?.name}</b>.
+                      </p>
                     </div>
 
-                    <div className="space-y-2.5">
-                      {mealPlan.dishes?.map((d: any, i: number) => (
-                        <div key={i} className="p-4 rounded-2xl bg-slate-50">
-                          <p className="font-bold text-sm text-slate-900">
-                            {d.dishName} <span className="text-xs font-normal text-slate-400">• {d.mealTime}</span>
-                          </p>
-                          <p className="text-xs text-slate-600 mt-1">{d.briefRecipe}</p>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
-                      {mealPlan.ingredients?.map((ing: any) => (
-                        <div key={ing.productId} className="px-4 py-3 flex justify-between text-sm">
-                          <span className="text-slate-700">
-                            {ing.productName} × <b>{ing.quantity}</b> {ing.unit}
-                          </span>
-                          <span className="font-bold text-slate-900">{formatVnd(ing.lineTotal)}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <p className="text-xs text-slate-400">Tổng dự kiến</p>
-                        <p className="text-2xl font-extrabold text-slate-900">{formatVnd(mealPlan.estimatedCost)}</p>
+                        <label className="text-xs font-semibold text-slate-600">Ngân sách (VND)</label>
+                        <input
+                          type="number"
+                          min={50000}
+                          step={10000}
+                          value={budget}
+                          onChange={(e) => setBudget(Number(e.target.value))}
+                          className="w-full mt-1.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-400"
+                        />
                       </div>
-                      <motion.button
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.97 }}
-                        onClick={handleAddMealPlanToCart}
-                        className="px-6 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-lg shadow-rose-600/25 cursor-pointer"
-                      >
-                        Thêm tất cả vào giỏ (1 chạm)
-                      </motion.button>
+                      <div>
+                        <label className="text-xs font-semibold text-slate-600">Số người ăn</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={servings}
+                          onChange={(e) => setServings(Number(e.target.value))}
+                          className="w-full mt-1.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-400"
+                        />
+                      </div>
                     </div>
-                  </motion.div>
-                )}
-              </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600">Mục tiêu</label>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {DIET_GOALS.map((g) => (
+                          <button
+                            key={g}
+                            type="button"
+                            onClick={() => setDietGoal(g)}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                              dietGoal === g ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {g}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600">Ghi chú thêm</label>
+                      <input
+                        value={extraPrompt}
+                        onChange={(e) => setExtraPrompt(e.target.value)}
+                        placeholder="VD: Không ăn cay, ít dầu mỡ..."
+                        className="w-full mt-1.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-400"
+                      />
+                    </div>
+
+                    <motion.button
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.98 }}
+                      type="submit"
+                      disabled={loadingMeal}
+                      className="w-full py-3 rounded-xl bg-slate-900 hover:bg-rose-600 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingMeal ? 'AI đang thiết kế thực đơn...' : 'Tạo thực đơn thông minh'}
+                    </motion.button>
+                  </form>
+
+                  <div className="lg:col-span-7">
+                    {!mealPlan ? (
+                      <div className="bg-white p-16 rounded-3xl border border-dashed border-slate-200 text-center text-slate-400 text-sm">
+                        Thực đơn AI và danh sách nguyên liệu 1 chạm sẽ hiển thị tại đây.
+                      </div>
+                    ) : (
+                      <motion.div
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="bg-white p-7 rounded-3xl border border-slate-200/80 shadow-sm space-y-6"
+                      >
+                        <div>
+                          <span className="text-[11px] font-mono text-slate-400">{mealPlan.modelUsed}</span>
+                          <h3 className="text-lg font-bold text-slate-900 mt-1">{mealPlan.summary}</h3>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          {mealPlan.dishes?.map((d: any, i: number) => (
+                            <div key={i} className="p-4 rounded-2xl bg-slate-50">
+                              <p className="font-bold text-sm text-slate-900">
+                                {d.dishName} <span className="text-xs font-normal text-slate-400">• {d.mealTime}</span>
+                              </p>
+                              <p className="text-xs text-slate-600 mt-1">{d.briefRecipe}</p>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                          {mealPlan.ingredients?.map((ing: any) => (
+                            <div key={ing.productId} className="px-4 py-3 flex justify-between text-sm">
+                              <span className="text-slate-700">
+                                {ing.productName} × <b>{ing.quantity}</b> {ing.unit}
+                              </span>
+                              <span className="font-bold text-slate-900">{formatVnd(ing.lineTotal)}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+                          <div>
+                            <p className="text-xs text-slate-400">Tổng dự kiến</p>
+                            <p className="text-2xl font-extrabold text-slate-900">{formatVnd(mealPlan.estimatedCost)}</p>
+                          </div>
+                          <motion.button
+                            whileHover={{ scale: 1.02 }}
+                            whileTap={{ scale: 0.97 }}
+                            onClick={handleAddMealPlanToCart}
+                            className="px-6 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-lg shadow-rose-600/25 cursor-pointer"
+                          >
+                            Thêm tất cả vào giỏ (1 chạm)
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </div>
+                </div>
+              )}
             </motion.div>
           )}
 
@@ -848,15 +1274,42 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     placeholder="Mã Voucher"
                     className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs uppercase outline-none focus:bg-white"
                   />
-                  <input
-                    type="number"
-                    min={0}
-                    value={pointsToRedeem}
-                    onChange={(e) => setPointsToRedeem(Math.max(0, Number(e.target.value)))}
-                    placeholder="Đổi điểm (1đ = 1.000đ)"
-                    className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:bg-white"
-                  />
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={loyalty?.pointsBalance ?? 0}
+                      value={pointsToRedeem}
+                      onChange={(e) =>
+                        setPointsToRedeem(
+                          Math.min(loyalty?.pointsBalance ?? 999999, Math.max(0, Number(e.target.value)))
+                        )
+                      }
+                      placeholder="Đổi điểm (1đ = 1.000đ)"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:bg-white"
+                    />
+                  </div>
                 </div>
+                {user && loyalty && (
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                    <span>
+                      Khả dụng: <b className="text-emerald-700">{loyalty.pointsBalance} điểm</b> (1đ = 1.000đ)
+                    </span>
+                    {loyalty.pointsBalance > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPointsToRedeem(
+                            Math.min(loyalty.pointsBalance, Math.floor(subTotal / 1000))
+                          )
+                        }
+                        className="font-semibold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Dùng tối đa
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <div className="pt-4 border-t border-slate-100 space-y-1.5">
                   <div className="flex justify-between text-xs text-slate-500">
@@ -890,60 +1343,36 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             </motion.div>
           )}
 
-          {/* TAB 4: MEMBER QR */}
+          {/* TAB 4: ORDER HISTORY */}
           {tab === 'member' && user && (
             <motion.div
               key="tab-member"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6"
+              className="space-y-4"
             >
-              <div className="lg:col-span-4 relative rounded-3xl overflow-hidden text-white p-7 shadow-2xl h-fit">
-                <LuxuryBackdrop theme="crimson" />
-                <div className="relative z-10 space-y-5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">
-                      WinMart Member
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 backdrop-blur text-xs font-bold">
-                      {loyalty?.tier || 'Bronze'}
-                    </span>
-                  </div>
-                  <div>
-                    <p className="text-xl font-extrabold">{user.fullName}</p>
-                    <p className="text-xs text-white/70 mt-0.5">{user.phoneNumber}</p>
-                  </div>
-                  <div className="bg-white text-slate-900 rounded-2xl p-5 flex flex-col items-center gap-2 shadow-inner">
-                    <QrCode className="w-24 h-24 text-slate-900" />
-                    <p className="font-mono text-[11px] font-bold text-slate-600">
-                      {loyalty?.memberQrPayload || `FRESHMART:MEMBER:${user.phoneNumber}`}
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 text-center">
-                    <div className="bg-white/10 backdrop-blur rounded-2xl p-3">
-                      <p className="text-xl font-extrabold">{loyalty?.pointsBalance ?? 0}</p>
-                      <p className="text-[11px] text-white/70">Điểm</p>
-                    </div>
-                    <div className="bg-white/10 backdrop-blur rounded-2xl p-3">
-                      <p className="text-sm font-extrabold mt-1">{formatVnd(loyalty?.totalSpent ?? 0)}</p>
-                      <p className="text-[11px] text-white/70">Chi tiêu O2O</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-8 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-bold text-slate-900">Lịch sử đơn hàng O2O</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-baseline gap-3">
+                  <h2 className="text-xl font-extrabold text-slate-900">Lịch sử đơn hàng O2O</h2>
                   <span className="text-xs text-slate-400">{myOrders.length} đơn hàng</span>
                 </div>
-                {myOrders.length === 0 ? (
-                  <div className="bg-white p-10 rounded-3xl border border-slate-200/80 text-center text-slate-400 text-sm">
-                    Chưa có hóa đơn nào.
-                  </div>
-                ) : (
-                  myOrders.map((o) => (
+                <button
+                  type="button"
+                  onClick={() => setTab('profile')}
+                  className="px-4 py-2 rounded-full bg-white border border-slate-200 hover:border-slate-900 text-xs font-semibold text-slate-700 transition cursor-pointer"
+                >
+                  Xem tài khoản cá nhân & điểm tích lũy ({loyalty?.pointsBalance ?? 0} điểm) →
+                </button>
+              </div>
+
+              {myOrders.length === 0 ? (
+                <div className="bg-white p-12 rounded-3xl border border-slate-200/80 text-center text-slate-400 text-sm">
+                  Chưa có hóa đơn nào.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {myOrders.map((o) => (
                     <div
                       key={o.id}
                       onClick={() => setSelectedOrder(o)}
@@ -970,8 +1399,285 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                         </div>
                       </div>
                     </div>
-                  ))
-                )}
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {/* TAB 5: PERSONAL ACCOUNT & LOYALTY POINTS */}
+          {tab === 'profile' && user && (
+            <motion.div
+              key="tab-profile"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-6"
+            >
+              {/* Left Column: Loyalty Points, Tier Progress, Member QR & Point History */}
+              <div className="lg:col-span-5 space-y-5">
+                <div className="relative rounded-3xl overflow-hidden text-white p-7 shadow-2xl">
+                  <LuxuryBackdrop theme="crimson" />
+                  <div className="relative z-10 space-y-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">
+                        WinMart Member
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/15 backdrop-blur text-xs font-bold">
+                        {loyalty?.tier || 'Bronze'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <p className="text-xl font-extrabold">{user.fullName}</p>
+                      <p className="text-xs text-white/70 mt-0.5">{user.phoneNumber}</p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-center">
+                      <div className="bg-white/10 backdrop-blur rounded-2xl p-3.5">
+                        <p className="text-2xl font-extrabold">{loyalty?.pointsBalance ?? 0}</p>
+                        <p className="text-[11px] text-white/80 mt-0.5">
+                          Điểm (= {formatVnd((loyalty?.pointsBalance ?? 0) * 1000)})
+                        </p>
+                      </div>
+                      <div className="bg-white/10 backdrop-blur rounded-2xl p-3.5">
+                        <p className="text-base font-extrabold mt-1">{formatVnd(loyalty?.totalSpent ?? 0)}</p>
+                        <p className="text-[11px] text-white/80 mt-0.5">Tổng chi tiêu O2O</p>
+                      </div>
+                    </div>
+
+                    {/* Tier Progress */}
+                    {(() => {
+                      const spent = Number(loyalty?.totalSpent ?? 0);
+                      const nextTarget = spent < 2_000_000 ? 2_000_000 : 5_000_000;
+                      const nextLabel = spent < 2_000_000 ? 'Silver (2.000.000đ)' : 'Gold (5.000.000đ)';
+                      const pct = Math.min(100, Math.round((spent / nextTarget) * 100));
+                      return (
+                        <div className="bg-black/20 rounded-2xl p-3.5 space-y-1.5">
+                          <div className="flex justify-between text-[11px] text-white/80">
+                            <span>{spent >= 5_000_000 ? 'Đã đạt hạng cao nhất (Gold)' : `Tiến trình lên ${nextLabel}`}</span>
+                            <span className="font-bold">{pct}%</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-white/20 overflow-hidden">
+                            <div className="h-full bg-emerald-400 rounded-full" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="bg-white text-slate-900 rounded-2xl p-5 flex flex-col items-center gap-2 shadow-inner">
+                      <QrCode className="w-24 h-24 text-slate-900" />
+                      <p className="font-mono text-[11px] font-bold text-slate-600">
+                        {loyalty?.memberQrPayload || `FRESHMART:MEMBER:${user.phoneNumber}`}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Point Transactions History inside Personal Account */}
+                <div className="bg-white rounded-3xl border border-slate-200/80 p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">Biến động điểm thưởng</h3>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          realtimeConnected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'
+                        }`}
+                      />
+                      {realtimeConnected ? 'Đang đồng bộ trực tiếp' : 'Đang kết nối...'}
+                    </span>
+                  </div>
+
+                  {!loyalty?.recentTransactions?.length ? (
+                    <p className="py-6 text-center text-slate-400 text-xs">
+                      Chưa có biến động điểm thưởng nào.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                      {loyalty.recentTransactions.map((pt: any) => (
+                        <div key={pt.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-medium text-slate-800 truncate">{pt.description}</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">
+                              {formatDate(pt.createdAt)} · Sau GD: {pt.balanceAfter} điểm
+                            </p>
+                          </div>
+                          <span
+                            className={`font-mono font-bold shrink-0 ${
+                              pt.pointsChange >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {pt.pointsChange > 0 ? `+${pt.pointsChange}` : pt.pointsChange}đ
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Column: Personal Info Form + Change Password + Logout */}
+              <div className="lg:col-span-7 space-y-6">
+                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-6 sm:p-7 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                      <h2 className="text-xl font-extrabold text-slate-900">Thông tin tài khoản cá nhân</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Quản lý hồ sơ thành viên O2O và sở thích mua sắm AI
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Đăng xuất
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveProfile} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">Họ và tên</label>
+                        <input
+                          value={profileName}
+                          onChange={(e) => setProfileName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-900"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                          Số điện thoại (Khóa đồng bộ điểm O2O)
+                        </label>
+                        <input
+                          value={user.phoneNumber}
+                          disabled
+                          className="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm font-mono text-slate-500 cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">Email</label>
+                        <input
+                          type="email"
+                          value={profileEmail}
+                          onChange={(e) => setProfileEmail(e.target.value)}
+                          placeholder="email@winmart-dn.vn"
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">Chi nhánh mặc định</label>
+                        <select
+                          value={profileBranchId}
+                          onChange={(e) => setProfileBranchId(Number(e.target.value))}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-900"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-2">
+                        Thẻ nhu cầu dinh dưỡng (AI cá nhân hóa)
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {PROFILE_PREF_TAGS.map((tag) => {
+                          const active = profileTags.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => toggleProfileTag(tag)}
+                              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                                active
+                                  ? 'bg-slate-900 text-white'
+                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingProfile}
+                        className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-rose-600 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        {savingProfile ? 'Đang lưu...' : 'Lưu thông tin cá nhân'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* Change Password Card */}
+                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-6 sm:p-7 space-y-4">
+                  <h3 className="text-base font-bold text-slate-900">Đổi mật khẩu</h3>
+                  <form onSubmit={handleChangePassword} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                          Mật khẩu hiện tại
+                        </label>
+                        <input
+                          type="password"
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-900"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                          Mật khẩu mới
+                        </label>
+                        <input
+                          type="password"
+                          minLength={6}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-900"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                          Xác nhận mật khẩu mới
+                        </label>
+                        <input
+                          type="password"
+                          minLength={6}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-slate-900"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={changingPassword}
+                        className="px-5 py-2.5 rounded-xl border border-slate-300 hover:border-slate-900 hover:bg-slate-900 text-slate-800 hover:text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        {changingPassword ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
               </div>
             </motion.div>
           )}

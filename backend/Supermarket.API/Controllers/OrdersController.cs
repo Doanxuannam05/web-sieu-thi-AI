@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Supermarket.API.DTOs;
 using Supermarket.API.Entities;
+using Supermarket.API.Hubs;
 using Supermarket.API.Services;
 
 namespace Supermarket.API.Controllers;
@@ -79,10 +80,7 @@ public class OrdersController : ControllerBase
     [HttpGet("loyalty/{phone}")]
     public async Task<ActionResult<LoyaltyDto>> LookupLoyaltyByPhone(string phone)
     {
-        // Support scanning QR payload "FRESHMART:MEMBER:0909123456" directly!
-        var cleaned = phone.StartsWith("FRESHMART:MEMBER:", StringComparison.OrdinalIgnoreCase)
-            ? phone.Replace("FRESHMART:MEMBER:", "", StringComparison.OrdinalIgnoreCase)
-            : phone;
+        var cleaned = PhoneNormalizer.Normalize(phone) ?? phone.Trim();
         return Ok(await _orderService.GetLoyaltyByPhoneAsync(cleaned));
     }
 }

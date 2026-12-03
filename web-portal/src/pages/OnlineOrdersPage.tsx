@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Truck, CheckCircle, Clock, PackageCheck } from 'lucide-react';
 import { api, formatVnd, formatDate } from '../services/api';
+import { createRealtimeConnection } from '../services/realtime';
+import { getStoredUser } from '../store/authStore';
 
 const STATUS_OPTIONS = [
   { value: 1, key: 'Pending', label: 'Chờ xác nhận', color: 'bg-amber-100 text-amber-800' },
@@ -12,8 +14,10 @@ const STATUS_OPTIONS = [
 ];
 
 export const OnlineOrdersPage: React.FC = () => {
+  const storeUser = getStoredUser('store');
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [liveNotice, setLiveNotice] = useState<string>('');
 
   const loadOrders = () => {
     setLoading(true);
@@ -25,7 +29,22 @@ export const OnlineOrdersPage: React.FC = () => {
 
   useEffect(() => {
     loadOrders();
-  }, []);
+    const disconnect = createRealtimeConnection({
+      branchId: storeUser?.branchId || undefined,
+      isAdmin: storeUser?.role === 'Admin',
+      onOrderCreated: (order) => {
+        if (order.channel === 'Online') {
+          loadOrders();
+          setLiveNotice(`Đơn Online mới: ${order.orderCode} (${formatVnd(order.totalAmount)})`);
+          setTimeout(() => setLiveNotice(''), 6000);
+        }
+      },
+      onOrderStatusUpdated: () => {
+        loadOrders();
+      },
+    });
+    return disconnect;
+  }, [storeUser?.branchId, storeUser?.role]);
 
   const updateStatus = async (orderId: number, statusValue: number) => {
     await api.put(`/orders/${orderId}/status`, { status: statusValue });
@@ -48,6 +67,12 @@ export const OnlineOrdersPage: React.FC = () => {
           Làm mới
         </button>
       </div>
+
+      {liveNotice && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold">
+          {liveNotice}
+        </div>
+      )}
 
       {loading ? (
         <p className="text-slate-500">Đang tải danh sách đơn Online...</p>

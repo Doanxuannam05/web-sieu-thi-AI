@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Lock,
-  Phone,
+  User,
   AlertCircle,
   ArrowRight,
   ChevronDown,
@@ -42,18 +42,54 @@ const DEFAULT_BRANCHES: BranchItem[] = [
   },
 ];
 
-const BRANCH_DEMO_MAP: Record<string, { manager: string; staff: string }> = {
-  CN01: { manager: '0900000002', staff: '0900000004' },
-  CN02: { manager: '0900000003', staff: '0900000006' },
-  CN03: { manager: '0900000005', staff: '0900000007' },
+interface DemoAccount {
+  username: string;
+  password: string;
+  label: string;
+}
+
+const BRANCH_DEMO_MAP: Record<string, { managers: DemoAccount[]; staff: DemoAccount[] }> = {
+  CN01: {
+    managers: [
+      { username: 'nam.ql', password: 'nam1@', label: 'QL1: nam.ql' },
+      { username: 'huy.ql', password: 'huy1@', label: 'QL2: huy.ql' },
+    ],
+    staff: [
+      { username: 'lan.nv', password: 'lan1@', label: 'lan.nv' },
+      { username: 'minh.nv', password: 'minh1@', label: 'minh.nv' },
+      { username: 'trang.nv', password: 'trang1@', label: 'trang.nv' },
+    ],
+  },
+  CN02: {
+    managers: [
+      { username: 'hung.ql', password: 'hung1@', label: 'QL1: hung.ql' },
+      { username: 'thao.ql', password: 'thao1@', label: 'QL2: thao.ql' },
+    ],
+    staff: [
+      { username: 'tuan.nv', password: 'tuan1@', label: 'tuan.nv' },
+      { username: 'vy.nv', password: 'vy1@', label: 'vy.nv' },
+      { username: 'dat.nv', password: 'dat1@', label: 'dat.nv' },
+    ],
+  },
+  CN03: {
+    managers: [
+      { username: 'long.ql', password: 'long1@', label: 'QL1: long.ql' },
+      { username: 'ngoc.ql', password: 'ngoc1@', label: 'QL2: ngoc.ql' },
+    ],
+    staff: [
+      { username: 'phuc.nv', password: 'phuc1@', label: 'phuc.nv' },
+      { username: 'linh.nv', password: 'linh1@', label: 'linh.nv' },
+      { username: 'khoa.nv', password: 'khoa1@', label: 'khoa.nv' },
+    ],
+  },
 };
 
 export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> = ({ onLogin }) => {
   const [branches, setBranches] = useState<BranchItem[]>(DEFAULT_BRANCHES);
   const [selectedBranch, setSelectedBranch] = useState<BranchItem | null>(DEFAULT_BRANCHES[0]);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
-  const [identifier, setIdentifier] = useState('0900000002');
-  const [password, setPassword] = useState('123456');
+  const [identifier, setIdentifier] = useState('nam.ql');
+  const [password, setPassword] = useState('nam1@');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
@@ -65,21 +101,40 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
         if (Array.isArray(res.data) && res.data.length > 0) {
           setBranches(res.data);
           setSelectedBranch(res.data[0]);
+          const demo = BRANCH_DEMO_MAP[res.data[0].code];
+          if (demo?.managers[0]) {
+            setIdentifier(demo.managers[0].username);
+            setPassword(demo.managers[0].password);
+          }
         }
       })
       .catch(() => {});
   }, []);
 
   const submitLogin = async (idValue: string, passValue: string) => {
+    if (!selectedBranch) {
+      setError('Vui lòng chọn chi nhánh trước khi đăng nhập.');
+      return;
+    }
+    const cleanId = idValue.trim().toLowerCase();
+    if (!cleanId.endsWith('.ql') && !cleanId.endsWith('.nv')) {
+      setError('Vui lòng nhập tên đăng nhập nội bộ có đuôi .ql hoặc .nv (VD: nam.ql, lan.nv).');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', {
-        identifier: idValue,
+        identifier: cleanId,
         password: passValue,
+        branchId: selectedBranch.id,
       });
       if (data.user.role !== 'StoreManager' && data.user.role !== 'Staff') {
         setError('Cổng này chỉ dành cho Quản lý chi nhánh và Thu ngân POS.');
+        return;
+      }
+      if (data.user.branchId !== selectedBranch.id) {
+        setError(`Tài khoản không thuộc chi nhánh ${selectedBranch.name}.`);
         return;
       }
       saveAuthSession('store', data.accessToken, data.refreshToken, data.user);
@@ -95,8 +150,12 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
   const handleSelectBranch = (b: BranchItem) => {
     setSelectedBranch(b);
     setBranchMenuOpen(false);
+    setError('');
     const demo = BRANCH_DEMO_MAP[b.code];
-    if (demo) setIdentifier(demo.manager);
+    if (demo?.managers[0]) {
+      setIdentifier(demo.managers[0].username);
+      setPassword(demo.managers[0].password);
+    }
   };
 
   const currentDemo = selectedBranch ? BRANCH_DEMO_MAP[selectedBranch.code] : null;
@@ -183,13 +242,16 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
             className="space-y-4"
           >
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">Số điện thoại</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                Tên đăng nhập (.ql / .nv)
+              </label>
               <div className="relative">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                 <input
                   type="text"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="nam.ql"
                   className="w-full pl-10 pr-4 py-3 bg-white border border-black/20 rounded-[10px] text-sm focus:border-black outline-none transition"
                   required
                 />
@@ -223,33 +285,49 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
           </form>
 
           {currentDemo && (
-            <div className="mt-6 pt-5 border-t border-black/10">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-black/40 mb-2.5">
-                Vào nhanh tại {selectedBranch?.code}
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier(currentDemo.manager);
-                    setPassword('123456');
-                    submitLogin(currentDemo.manager, '123456');
-                  }}
-                  className="py-2.5 px-3 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-800 transition cursor-pointer"
-                >
-                  Quản lý ({currentDemo.manager})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier(currentDemo.staff);
-                    setPassword('123456');
-                    submitLogin(currentDemo.staff, '123456');
-                  }}
-                  className="py-2.5 px-3 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-800 transition cursor-pointer"
-                >
-                  Thu ngân POS ({currentDemo.staff})
-                </button>
+            <div className="mt-6 pt-5 border-t border-black/10 space-y-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-black/40 mb-2">
+                  Quản lý {selectedBranch?.code} (Duyệt chéo nhập kho · MK: &lt;tên&gt;1@)
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {currentDemo.managers.map((acc) => (
+                    <button
+                      key={acc.username}
+                      type="button"
+                      onClick={() => {
+                        setIdentifier(acc.username);
+                        setPassword(acc.password);
+                        submitLogin(acc.username, acc.password);
+                      }}
+                      className="py-2 px-3 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-800 transition cursor-pointer"
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-black/40 mb-2">
+                  Nhân viên {selectedBranch?.code} (3 thu ngân POS)
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {currentDemo.staff.map((acc) => (
+                    <button
+                      key={acc.username}
+                      type="button"
+                      onClick={() => {
+                        setIdentifier(acc.username);
+                        setPassword(acc.password);
+                        submitLogin(acc.username, acc.password);
+                      }}
+                      className="py-2 px-2 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-700 transition cursor-pointer truncate"
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api, formatDate, formatVnd } from '../services/api';
+import { createRealtimeConnection } from '../services/realtime';
 
 const STATUS_LABELS: Record<string, { label: string; value: number; cls: string }> = {
   Pending: { label: 'Chờ xác nhận', value: 1, cls: 'bg-amber-50 text-amber-700' },
@@ -36,6 +37,18 @@ export const ChainOrdersPage: React.FC = () => {
 
   useEffect(() => {
     load();
+  }, [branchId, channel, status]);
+
+  useEffect(() => {
+    const disconnect = createRealtimeConnection({
+      isAdmin: true,
+      onOrderCreated: () => load(),
+      onOrderStatusUpdated: (updated) => {
+        load();
+        setSelectedOrder((prev: any) => (prev && prev.id === updated.id ? updated : prev));
+      },
+    });
+    return disconnect;
   }, [branchId, channel, status]);
 
   const updateOrderStatus = async (orderId: number, nextStatus: number) => {

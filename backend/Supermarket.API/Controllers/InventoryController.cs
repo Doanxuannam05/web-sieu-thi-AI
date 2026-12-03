@@ -41,12 +41,55 @@ public class InventoryController : ControllerBase
         return Ok(await _inventoryService.GetBatchesAsync(effectiveBranch, productId, nearExpiryDays));
     }
 
-    [Authorize(Roles = "Admin,StoreManager")]
+    [Authorize(Roles = "Admin")]
     [HttpPost("import")]
     public async Task<ActionResult<InventoryBatchDto>> ImportBatch([FromBody] ImportBatchRequest request)
     {
         ResolveEffectiveBranchId(request.BranchId);
         return Ok(await _inventoryService.ImportBatchAsync(request, GetCurrentUserId()));
+    }
+
+    [Authorize(Roles = "Admin,StoreManager")]
+    [HttpGet("receipts")]
+    public async Task<ActionResult<List<GoodsReceiptDto>>> GetReceipts(
+        [FromQuery] int? branchId,
+        [FromQuery] Entities.GoodsReceiptStatus? status)
+    {
+        var effectiveBranch = ResolveEffectiveBranchId(branchId);
+        return Ok(await _inventoryService.GetGoodsReceiptsAsync(effectiveBranch, status));
+    }
+
+    [Authorize(Roles = "Admin,StoreManager")]
+    [HttpPost("receipts")]
+    public async Task<ActionResult<GoodsReceiptDto>> CreateReceipt([FromBody] CreateGoodsReceiptRequest request)
+    {
+        var effectiveBranch = ResolveEffectiveBranchId(request.BranchId) ?? request.BranchId;
+        var scopedReq = request with { BranchId = effectiveBranch };
+        return Ok(await _inventoryService.CreateGoodsReceiptAsync(scopedReq, GetCurrentUserId()));
+    }
+
+    [Authorize(Roles = "Admin,StoreManager")]
+    [HttpPost("receipts/{id:int}/approve")]
+    public async Task<ActionResult<GoodsReceiptDto>> ApproveReceipt(
+        int id,
+        [FromBody] ReviewGoodsReceiptRequest? request)
+    {
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        return Ok(await _inventoryService.ApproveGoodsReceiptAsync(
+            id, GetCurrentUserId(), role, GetUserBranchId(), request?.ReviewNote
+        ));
+    }
+
+    [Authorize(Roles = "Admin,StoreManager")]
+    [HttpPost("receipts/{id:int}/reject")]
+    public async Task<ActionResult<GoodsReceiptDto>> RejectReceipt(
+        int id,
+        [FromBody] ReviewGoodsReceiptRequest? request)
+    {
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        return Ok(await _inventoryService.RejectGoodsReceiptAsync(
+            id, GetCurrentUserId(), role, GetUserBranchId(), request?.ReviewNote
+        ));
     }
 
     [Authorize(Roles = "Admin,StoreManager")]

@@ -7,6 +7,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Supermarket.API.Data;
 using Supermarket.API.DTOs;
+using Supermarket.API.Hubs;
 using Supermarket.API.Middlewares;
 using Supermarket.API.Repositories;
 using Supermarket.API.Services;
@@ -32,7 +33,7 @@ var aiBaseUrl = builder.Configuration["AiService:BaseUrl"] ?? "http://localhost:
 builder.Services.AddHttpClient<IAiIntegrationService, AiIntegrationService>(client =>
 {
     client.BaseAddress = new Uri(aiBaseUrl);
-    client.Timeout = TimeSpan.FromSeconds(30);
+    client.Timeout = TimeSpan.FromSeconds(60);
 });
 
 // 3. JWT Authentication with SecurityStamp live validation
@@ -79,20 +80,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization();
 
-// 4. CORS (for Web Portal & Mobile App)
+// 4. CORS (for Web Portal, Mobile App & SignalR Real-time Hub)
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowClients", policy =>
     {
-        policy.AllowAnyOrigin()
+        policy.SetIsOriginAllowed(_ => true)
               .AllowAnyHeader()
               .AllowAnyMethod()
+              .AllowCredentials()
               .WithExposedHeaders("Content-Disposition", "X-Response-Time-Ms");
     });
 });
 
-// 5. Controllers & Swagger
+// 5. Controllers, SignalR & Swagger
 builder.Services.AddControllers();
+builder.Services.AddSignalR();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
@@ -136,6 +139,7 @@ app.UseCors("AllowClients");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHub<RealtimeHub>("/hubs/realtime");
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "Supermarket.API", timestamp = DateTime.UtcNow }));
 

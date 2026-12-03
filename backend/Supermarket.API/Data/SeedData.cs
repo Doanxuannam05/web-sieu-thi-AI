@@ -8,9 +8,13 @@ public static class SeedData
     public static async Task InitializeAsync(AppDbContext context)
     {
         await context.Database.EnsureCreatedAsync();
+        await EnsureSchemaUpToDateAsync(context);
 
         if (await context.Branches.AnyAsync())
+        {
+            await SyncDefaultStoreAccountsAsync(context);
             return;
+        }
 
         // 1. Branches (WinMart Đà Nẵng)
         var branches = new List<Branch>
@@ -53,78 +57,19 @@ public static class SeedData
         var cn2 = branches[1];
         var cn3 = branches[2];
 
-        // 2. Users (Password for all seeded accounts: "123456")
+        // 2. Users (Admin/Customer: "123456"; StoreManagers .ql / Staff .nv: "<prefix>1@")
         var passwordHash = BCrypt.Net.BCrypt.HashPassword("123456");
         var users = new List<User>
         {
             new()
             {
                 FullName = "Nguyễn Quản Trị",
+                Username = "admin.ql",
                 Email = "admin@winmart-dn.vn",
                 PhoneNumber = "0900000001",
                 PasswordHash = passwordHash,
                 Role = UserRole.Admin,
                 BranchId = null,
-                IsActive = true
-            },
-            new()
-            {
-                FullName = "Trần Quản Lý Sơn Trà",
-                Email = "manager.sontra@winmart-dn.vn",
-                PhoneNumber = "0900000002",
-                PasswordHash = passwordHash,
-                Role = UserRole.StoreManager,
-                BranchId = cn1.Id,
-                IsActive = true
-            },
-            new()
-            {
-                FullName = "Lê Quản Lý Hải Châu",
-                Email = "manager.haichau@winmart-dn.vn",
-                PhoneNumber = "0900000003",
-                PasswordHash = passwordHash,
-                Role = UserRole.StoreManager,
-                BranchId = cn2.Id,
-                IsActive = true
-            },
-            new()
-            {
-                FullName = "Phạm Thu Ngân Sơn Trà",
-                Email = "staff.sontra@winmart-dn.vn",
-                PhoneNumber = "0900000004",
-                PasswordHash = passwordHash,
-                Role = UserRole.Staff,
-                BranchId = cn1.Id,
-                IsActive = true
-            },
-            new()
-            {
-                FullName = "Đặng Quản Lý Nguyễn Văn Linh",
-                Email = "manager.nvl@winmart-dn.vn",
-                PhoneNumber = "0900000005",
-                PasswordHash = passwordHash,
-                Role = UserRole.StoreManager,
-                BranchId = cn3.Id,
-                IsActive = true
-            },
-            new()
-            {
-                FullName = "Võ Thu Ngân Hải Châu",
-                Email = "staff.haichau@winmart-dn.vn",
-                PhoneNumber = "0900000006",
-                PasswordHash = passwordHash,
-                Role = UserRole.Staff,
-                BranchId = cn2.Id,
-                IsActive = true
-            },
-            new()
-            {
-                FullName = "Hoàng Thu Ngân Nguyễn Văn Linh",
-                Email = "staff.nvl@winmart-dn.vn",
-                PhoneNumber = "0900000007",
-                PasswordHash = passwordHash,
-                Role = UserRole.Staff,
-                BranchId = cn3.Id,
                 IsActive = true
             },
             new()
@@ -142,9 +87,11 @@ public static class SeedData
         context.Users.AddRange(users);
         await context.SaveChangesAsync();
 
+        await SyncDefaultStoreAccountsAsync(context);
+
         var customerUser = users.First(u => u.Role == UserRole.Customer);
-        var staffUser = users.First(u => u.Role == UserRole.Staff);
-        var managerQ1 = users.First(u => u.PhoneNumber == "0900000002");
+        var staffUser = await context.Users.FirstAsync(u => u.Username == "lan.nv");
+        var managerQ1 = await context.Users.FirstAsync(u => u.Username == "nam.ql");
 
         // 3. Categories
         var categories = new List<Category>
@@ -415,5 +362,166 @@ public static class SeedData
         };
         context.Orders.Add(pendingOrder);
         await context.SaveChangesAsync();
+    }
+
+    private static async Task EnsureSchemaUpToDateAsync(AppDbContext context)
+    {
+        await context.Database.ExecuteSqlRawAsync(@"
+            IF COL_LENGTH('Users', 'Username') IS NULL
+            BEGIN
+                ALTER TABLE [Users] ADD [Username] nvarchar(60) NULL;
+            END
+        ");
+
+        await context.Database.ExecuteSqlRawAsync(@"
+            IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Users_Username' AND object_id = OBJECT_ID('Users'))
+            BEGIN
+                CREATE UNIQUE NONCLUSTERED INDEX [IX_Users_Username] ON [Users] ([Username]) WHERE [Username] IS NOT NULL;
+            END
+        ");
+
+        await context.Database.ExecuteSqlRawAsync(@"
+            IF OBJECT_ID('GoodsReceiptRequests', 'U') IS NULL
+            BEGIN
+                CREATE TABLE [GoodsReceiptRequests] (
+                    [Id] int IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    [ReceiptCode] nvarchar(50) NOT NULL,
+                    [BranchId] int NOT NULL,
+                    [ProductId] int NOT NULL,
+                    [BatchCode] nvarchar(50) NOT NULL,
+                    [ManufactureDate] datetime2 NOT NULL,
+                    [ExpiryDate] datetime2 NOT NULL,
+                    [ImportPrice] decimal(18,2) NOT NULL,
+                    [Quantity] int NOT NULL,
+                    [SupplierName] nvarchar(150) NULL,
+                    [DocumentNumber] nvarchar(80) NULL,
+                    [Note] nvarchar(400) NULL,
+                    [Status] int NOT NULL,
+                    [CreatedByUserId] int NOT NULL,
+                    [ApprovedByUserId] int NULL,
+                    [ReviewNote] nvarchar(400) NULL,
+                    [CreatedBatchId] int NULL,
+                    [CreatedAt] datetime2 NOT NULL,
+                    [ReviewedAt] datetime2 NULL,
+                    CONSTRAINT [FK_GoodsReceiptRequests_Branches_BranchId] FOREIGN KEY ([BranchId]) REFERENCES [Branches]([Id]),
+                    CONSTRAINT [FK_GoodsReceiptRequests_Products_ProductId] FOREIGN KEY ([ProductId]) REFERENCES [Products]([Id]),
+                    CONSTRAINT [FK_GoodsReceiptRequests_Users_CreatedByUserId] FOREIGN KEY ([CreatedByUserId]) REFERENCES [Users]([Id]),
+                    CONSTRAINT [FK_GoodsReceiptRequests_Users_ApprovedByUserId] FOREIGN KEY ([ApprovedByUserId]) REFERENCES [Users]([Id]),
+                    CONSTRAINT [FK_GoodsReceiptRequests_InventoryBatches_CreatedBatchId] FOREIGN KEY ([CreatedBatchId]) REFERENCES [InventoryBatches]([Id])
+                );
+                CREATE UNIQUE NONCLUSTERED INDEX [IX_GoodsReceiptRequests_ReceiptCode] ON [GoodsReceiptRequests] ([ReceiptCode]);
+            END
+        ");
+    }
+
+    private record StoreAccountSeed(
+        string FullName,
+        string Username,
+        string PasswordPlain,
+        string Email,
+        string PhoneNumber,
+        UserRole Role,
+        string BranchCode
+    );
+
+    private static async Task SyncDefaultStoreAccountsAsync(AppDbContext context)
+    {
+        var branches = await context.Branches.ToDictionaryAsync(b => b.Code, b => b.Id);
+
+        var accounts = new List<StoreAccountSeed>
+        {
+            // CN01 - Vincom Plaza Đà Nẵng (2 Quản lý + 3 Nhân viên)
+            new("Đoàn Xuân Nam", "nam.ql", "nam1@", "manager.sontra@winmart-dn.vn", "0905101001", UserRole.StoreManager, "CN01"),
+            new("Trần Quang Huy", "huy.ql", "huy1@", "manager2.sontra@winmart-dn.vn", "0905101002", UserRole.StoreManager, "CN01"),
+            new("Phạm Thị Lan", "lan.nv", "lan1@", "staff.sontra@winmart-dn.vn", "0905101003", UserRole.Staff, "CN01"),
+            new("Lê Nhật Minh", "minh.nv", "minh1@", "staff2.sontra@winmart-dn.vn", "0905101004", UserRole.Staff, "CN01"),
+            new("Nguyễn Thu Trang", "trang.nv", "trang1@", "staff3.sontra@winmart-dn.vn", "0905101005", UserRole.Staff, "CN01"),
+
+            // CN02 - Hải Châu Đà Nẵng (2 Quản lý + 3 Nhân viên)
+            new("Lê Quốc Hưng", "hung.ql", "hung1@", "manager.haichau@winmart-dn.vn", "0905102001", UserRole.StoreManager, "CN02"),
+            new("Võ Phương Thảo", "thao.ql", "thao1@", "manager2.haichau@winmart-dn.vn", "0905102002", UserRole.StoreManager, "CN02"),
+            new("Đinh Anh Tuấn", "tuan.nv", "tuan1@", "staff.haichau@winmart-dn.vn", "0905102003", UserRole.Staff, "CN02"),
+            new("Huỳnh Tường Vy", "vy.nv", "vy1@", "staff2.haichau@winmart-dn.vn", "0905102004", UserRole.Staff, "CN02"),
+            new("Bùi Tiến Đạt", "dat.nv", "dat1@", "staff3.haichau@winmart-dn.vn", "0905102005", UserRole.Staff, "CN02"),
+
+            // CN03 - Nguyễn Văn Linh Đà Nẵng (2 Quản lý + 3 Nhân viên)
+            new("Đặng Hoàng Long", "long.ql", "long1@", "manager.nvl@winmart-dn.vn", "0905103001", UserRole.StoreManager, "CN03"),
+            new("Phan Bảo Ngọc", "ngoc.ql", "ngoc1@", "manager2.nvl@winmart-dn.vn", "0905103002", UserRole.StoreManager, "CN03"),
+            new("Ngô Gia Phúc", "phuc.nv", "phuc1@", "staff.nvl@winmart-dn.vn", "0905103003", UserRole.Staff, "CN03"),
+            new("Trương Khánh Linh", "linh.nv", "linh1@", "staff2.nvl@winmart-dn.vn", "0905103004", UserRole.Staff, "CN03"),
+            new("Lý Đăng Khoa", "khoa.nv", "khoa1@", "staff3.nvl@winmart-dn.vn", "0905103005", UserRole.Staff, "CN03"),
+        };
+
+        bool changed = false;
+
+        foreach (var acc in accounts)
+        {
+            if (!branches.TryGetValue(acc.BranchCode, out var bid)) continue;
+
+            var user = await context.Users.FirstOrDefaultAsync(
+                u => u.Email == acc.Email || u.Username == acc.Username || u.PhoneNumber == acc.PhoneNumber
+            );
+
+            if (user == null)
+            {
+                context.Users.Add(new User
+                {
+                    FullName = acc.FullName,
+                    Username = acc.Username,
+                    Email = acc.Email,
+                    PhoneNumber = acc.PhoneNumber,
+                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(acc.PasswordPlain),
+                    Role = acc.Role,
+                    BranchId = bid,
+                    IsActive = true
+                });
+                changed = true;
+                continue;
+            }
+
+            if (user.Username != acc.Username) { user.Username = acc.Username; changed = true; }
+            if (user.FullName != acc.FullName) { user.FullName = acc.FullName; changed = true; }
+            if (user.PhoneNumber != acc.PhoneNumber) { user.PhoneNumber = acc.PhoneNumber; changed = true; }
+            if (user.Role != acc.Role) { user.Role = acc.Role; changed = true; }
+            if (user.BranchId != bid) { user.BranchId = bid; changed = true; }
+            if (!BCrypt.Net.BCrypt.Verify(acc.PasswordPlain, user.PasswordHash))
+            {
+                user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(acc.PasswordPlain);
+                changed = true;
+            }
+        }
+
+        if (changed)
+            await context.SaveChangesAsync();
+
+        // Seed 1 sample PendingApproval goods receipt request at CN01 (created by nam.ql -> awaits huy.ql)
+        if (!await context.GoodsReceiptRequests.AnyAsync()
+            && branches.TryGetValue("CN01", out var cn1Id))
+        {
+            var nam = await context.Users.FirstOrDefaultAsync(u => u.Username == "nam.ql");
+            var prod = await context.Products.OrderBy(p => p.Id).FirstOrDefaultAsync();
+            if (nam != null && prod != null)
+            {
+                var now = DateTime.UtcNow;
+                context.GoodsReceiptRequests.Add(new GoodsReceiptRequest
+                {
+                    ReceiptCode = $"PNK-{now:yyyyMMdd}-001",
+                    BranchId = cn1Id,
+                    ProductId = prod.Id,
+                    BatchCode = $"LOT-PNK-{now:ddMM}01",
+                    ManufactureDate = now.Date.AddDays(-1),
+                    ExpiryDate = now.Date.AddDays(12),
+                    ImportPrice = Math.Round(prod.BasePrice * 0.72m, 0),
+                    Quantity = 25,
+                    SupplierName = "Công ty Nông sản Sạch Đà Lạt",
+                    DocumentNumber = $"HD-NCC-{now:yyyyMM}-88",
+                    Note = "Phiếu mẫu cần quản lý thứ 2 (huy.ql) kiểm tra và ký duyệt nhập kho",
+                    Status = GoodsReceiptStatus.PendingApproval,
+                    CreatedByUserId = nam.Id,
+                    CreatedAt = now
+                });
+                await context.SaveChangesAsync();
+            }
+        }
     }
 }

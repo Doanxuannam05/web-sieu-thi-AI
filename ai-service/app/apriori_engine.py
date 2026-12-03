@@ -108,3 +108,87 @@ def recommend_products(
         "strategy": strategy,
         "recommendations": sorted_recs,
     }
+
+
+def mine_association_rules(
+    historical_baskets: List[List[int]],
+    product_name_map: Dict[int, str],
+    min_support: float = 0.08,
+    min_confidence: float = 0.25,
+    top_k: int = 8,
+) -> List[Dict]:
+    """Mine Apriori association rules across historical baskets for BI Copilot."""
+    valid_baskets = [list(set(b)) for b in historical_baskets if len(set(b)) >= 2]
+    if not valid_baskets:
+        return []
+
+    def resolve_name(pid: int) -> str:
+        return product_name_map.get(pid) or product_name_map.get(str(pid)) or f"SP #{pid}"
+
+    results: List[Dict] = []
+    try:
+        te = TransactionEncoder()
+        te_ary = te.fit(valid_baskets).transform(valid_baskets)
+        df = pd.DataFrame(te_ary, columns=te.columns_)
+
+        frequent_itemsets = apriori(df, min_support=min_support, use_colnames=True)
+        if frequent_itemsets.empty and min_support > 0.03:
+            frequent_itemsets = apriori(df, min_support=0.03, use_colnames=True)
+
+        if not frequent_itemsets.empty:
+            rules = association_rules(
+                frequent_itemsets, metric="confidence", min_threshold=min_confidence
+            )
+            if not rules.empty:
+                rules = rules.sort_values(by=["lift", "confidence"], ascending=False)
+                for _, row in rules.head(top_k).iterrows():
+                    ant_ids = sorted(int(x) for x in row["antecedents"])
+                    con_ids = sorted(int(x) for x in row["consequents"])
+                    results.append(
+                        {
+                            "antecedents": [resolve_name(pid) for pid in ant_ids],
+                            "consequents": [resolve_name(pid) for pid in con_ids],
+                            "antecedentIds": ant_ids,
+                            "consequentIds": con_ids,
+                            "support": round(float(row["support"]), 4),
+                            "confidence": round(float(row["confidence"]), 4),
+                            "lift": round(float(row["lift"]), 2),
+                        }
+                    )
+                if results:
+                    return results
+    except Exception:
+        pass
+
+    # Fallback co-occurrence pairs when baskets are sparse
+    pair_counts: Dict[tuple, int] = {}
+    item_counts: Dict[int, int] = {}
+    n_baskets = len(valid_baskets)
+    for basket in valid_baskets:
+        for pid in basket:
+            item_counts[pid] = item_counts.get(pid, 0) + 1
+        for i in range(len(basket)):
+            for j in range(i + 1, len(basket)):
+                a, b = basket[i], basket[j]
+                pair_counts[(a, b)] = pair_counts.get((a, b), 0) + 1
+                pair_counts[(b, a)] = pair_counts.get((b, a), 0) + 1
+
+    for (a, b), cnt in sorted(pair_counts.items(), key=lambda kv: kv[1], reverse=True):
+        if len(results) >= top_k:
+            break
+        support = cnt / n_baskets
+        conf = cnt / max(item_counts.get(a, 1), 1)
+        b_support = item_counts.get(b, 1) / n_baskets
+        lift = conf / max(b_support, 0.01)
+        results.append(
+            {
+                "antecedents": [resolve_name(a)],
+                "consequents": [resolve_name(b)],
+                "antecedentIds": [a],
+                "consequentIds": [b],
+                "support": round(float(support), 4),
+                "confidence": round(float(conf), 4),
+                "lift": round(float(lift), 2),
+            }
+        )
+    return results

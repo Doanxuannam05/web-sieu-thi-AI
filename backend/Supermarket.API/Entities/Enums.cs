@@ -76,3 +76,10 @@ public enum PointTransactionType
     Redeem = 2,
     Adjust = 3
 }
+
+public enum GoodsReceiptStatus
+{
+    PendingApproval = 1,
+    Approved = 2,
+    Rejected = 3
+}

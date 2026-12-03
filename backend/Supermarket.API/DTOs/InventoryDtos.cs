@@ -91,3 +91,46 @@ public record InventoryTransactionDto(
     string? PerformedByName,
     DateTime CreatedAt
 );
+
+public record CreateGoodsReceiptRequest(
+    int BranchId,
+    int ProductId,
+    string BatchCode,
+    DateTime ManufactureDate,
+    DateTime ExpiryDate,
+    decimal ImportPrice,
+    int Quantity,
+    string? SupplierName,
+    string? DocumentNumber,
+    string? Note
+);
+
+public record ReviewGoodsReceiptRequest(string? ReviewNote);
+
+public record GoodsReceiptDto(
+    int Id,
+    string ReceiptCode,
+    int BranchId,
+    string BranchName,
+    int ProductId,
+    string ProductName,
+    string BatchCode,
+    DateTime ManufactureDate,
+    DateTime ExpiryDate,
+    decimal ImportPrice,
+    int Quantity,
+    string? SupplierName,
+    string? DocumentNumber,
+    string? Note,
+    string Status,
+    int CreatedByUserId,
+    string CreatedByName,
+    string? CreatedByUsername,
+    int? ApprovedByUserId,
+    string? ApprovedByName,
+    string? ApprovedByUsername,
+    string? ReviewNote,
+    int? CreatedBatchId,
+    DateTime CreatedAt,
+    DateTime? ReviewedAt
+);

@@ -17,6 +17,7 @@ public class AppDbContext : DbContext
     public DbSet<InventoryTransaction> InventoryTransactions => Set<InventoryTransaction>();
     public DbSet<StockAudit> StockAudits => Set<StockAudit>();
     public DbSet<StockAuditItem> StockAuditItems => Set<StockAuditItem>();
+    public DbSet<GoodsReceiptRequest> GoodsReceiptRequests => Set<GoodsReceiptRequest>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<Voucher> Vouchers => Set<Voucher>();
@@ -35,6 +36,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<User>()
             .HasIndex(u => u.PhoneNumber)
             .IsUnique();
+
+        modelBuilder.Entity<User>()
+            .HasIndex(u => u.Username)
+            .IsUnique()
+            .HasFilter("[Username] IS NOT NULL");
 
         modelBuilder.Entity<User>()
             .HasOne(u => u.Branch)
@@ -152,6 +158,40 @@ public class AppDbContext : DbContext
             .HasOne(sai => sai.Product)
             .WithMany()
             .HasForeignKey(sai => sai.ProductId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<GoodsReceiptRequest>()
+            .HasIndex(r => r.ReceiptCode)
+            .IsUnique();
+
+        modelBuilder.Entity<GoodsReceiptRequest>()
+            .HasOne(r => r.Branch)
+            .WithMany()
+            .HasForeignKey(r => r.BranchId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<GoodsReceiptRequest>()
+            .HasOne(r => r.Product)
+            .WithMany()
+            .HasForeignKey(r => r.ProductId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<GoodsReceiptRequest>()
+            .HasOne(r => r.CreatedByUser)
+            .WithMany()
+            .HasForeignKey(r => r.CreatedByUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<GoodsReceiptRequest>()
+            .HasOne(r => r.ApprovedByUser)
+            .WithMany()
+            .HasForeignKey(r => r.ApprovedByUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<GoodsReceiptRequest>()
+            .HasOne(r => r.CreatedBatch)
+            .WithMany()
+            .HasForeignKey(r => r.CreatedBatchId)
             .OnDelete(DeleteBehavior.Restrict);
 
         modelBuilder.Entity<Order>()
