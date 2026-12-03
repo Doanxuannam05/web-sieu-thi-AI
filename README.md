@@ -263,9 +263,3 @@ Dùng ứng dụng **Expo Go** trên điện thoại (chung mạng Wi-Fi với m
 - [ ] **Giai đoạn 4:** Tích hợp AI Service (Apriori mua kèm + LLM lên thực đơn gắn tồn kho), kiểm thử tải & hoàn thiện báo cáo khóa luận.
 
 ---
-
-## 👨‍💻 Tác giả
-
-- **Sinh viên thực hiện:** [Tên của bạn]
-- **Giảng viên hướng dẫn:** [Tên GVHD]
-- **Liên hệ:** [Email / GitHub của bạn]
