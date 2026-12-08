@@ -136,6 +136,13 @@ app.UseSwagger();
 app.UseSwaggerUI();
 
 app.UseCors("AllowClients");
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        ctx.Context.Response.Headers.Append("Cache-Control", "public,max-age=86400");
+    }
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

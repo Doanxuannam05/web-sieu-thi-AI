@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Supermarket.API.Data;
 using Supermarket.API.DTOs;
 using Supermarket.API.Entities;
+using Supermarket.API.Hubs;
 
 namespace Supermarket.API.Controllers;
 
@@ -23,7 +24,10 @@ public class VouchersController : ControllerBase
     public async Task<ActionResult<List<VoucherDto>>> GetVouchers([FromQuery] int? branchId, [FromQuery] bool onlyActive = true)
     {
         var now = DateTime.UtcNow;
-        var query = _context.Vouchers.Include(v => v.Branch).AsQueryable();
+        var query = _context.Vouchers
+            .Include(v => v.Branch)
+            .Include(v => v.TargetProduct)
+            .AsQueryable();
 
         if (branchId.HasValue)
             query = query.Where(v => v.BranchId == null || v.BranchId == branchId.Value);
@@ -36,8 +40,56 @@ public class VouchersController : ControllerBase
                 v.Id, v.Code, v.Name, v.BranchId, v.Branch != null ? v.Branch.Name : "Toàn chuỗi",
                 v.VoucherType.ToString(), v.DiscountType.ToString(), v.DiscountValue,
                 v.MinOrderAmount, v.MaxDiscountAmount, v.TargetProductId,
-                v.StartDate, v.EndDate, v.UsageLimit, v.UsedCount, v.IsActive
+                v.StartDate, v.EndDate, v.UsageLimit, v.UsedCount, v.IsActive,
+                v.TargetProduct != null ? v.TargetProduct.Name : null
             )).ToListAsync();
+        return Ok(list);
+    }
+
+    [HttpGet("available")]
+    public async Task<ActionResult<List<VoucherDto>>> GetAvailableForCustomer([FromQuery] int? branchId)
+    {
+        var now = DateTime.UtcNow;
+        var query = _context.Vouchers
+            .Include(v => v.Branch)
+            .Include(v => v.TargetProduct)
+            .Where(v => v.IsActive && v.StartDate <= now && v.EndDate >= now && v.UsedCount < v.UsageLimit)
+            .AsQueryable();
+
+        if (branchId.HasValue)
+            query = query.Where(v => v.BranchId == null || v.BranchId == branchId.Value);
+
+        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        int? userId = int.TryParse(userIdStr, out var parsedId) ? parsedId : null;
+        var normalizedPhone = PhoneNormalizer.Normalize(User.FindFirstValue(ClaimTypes.MobilePhone));
+
+        if (userId.HasValue || !string.IsNullOrWhiteSpace(normalizedPhone))
+        {
+            var usedVoucherIds = await _context.Orders
+                .Where(o => o.VoucherId != null
+                    && o.Status != OrderStatus.Cancelled
+                    && ((userId.HasValue && o.CustomerUserId == userId.Value)
+                        || (!string.IsNullOrWhiteSpace(normalizedPhone) && o.CustomerPhone == normalizedPhone)))
+                .Select(o => o.VoucherId!.Value)
+                .Distinct()
+                .ToListAsync();
+
+            if (usedVoucherIds.Count > 0)
+                query = query.Where(v => !usedVoucherIds.Contains(v.Id));
+        }
+
+        var list = await query
+            .OrderBy(v => v.EndDate)
+            .ThenByDescending(v => v.DiscountValue)
+            .Select(v => new VoucherDto(
+                v.Id, v.Code, v.Name, v.BranchId, v.Branch != null ? v.Branch.Name : "Toàn chuỗi",
+                v.VoucherType.ToString(), v.DiscountType.ToString(), v.DiscountValue,
+                v.MinOrderAmount, v.MaxDiscountAmount, v.TargetProductId,
+                v.StartDate, v.EndDate, v.UsageLimit, v.UsedCount, v.IsActive,
+                v.TargetProduct != null ? v.TargetProduct.Name : null
+            ))
+            .ToListAsync();
+
         return Ok(list);
     }
 

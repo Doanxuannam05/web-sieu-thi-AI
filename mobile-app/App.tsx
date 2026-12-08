@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { SafeAreaView, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React from 'react';
+import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
@@ -8,87 +9,93 @@ import { AiAssistantScreen } from './src/screens/AiAssistantScreen';
 import { CartScreen } from './src/screens/CartScreen';
 import { MemberQrScreen } from './src/screens/MemberQrScreen';
 import { StaffScannerScreen } from './src/screens/StaffScannerScreen';
-
-type TabKey = 'home' | 'ai' | 'cart' | 'member' | 'scanner';
+import { OperationsScreen } from './src/screens/OperationsScreen';
+import { BottomTabBar } from './src/components/BottomTabBar';
+import { BranchPickerModal } from './src/components/BranchPickerModal';
+import { ServerConfigModal } from './src/components/ServerConfigModal';
+import { ToastBanner } from './src/components/ToastBanner';
+import { COLORS } from './src/theme/tokens';
 
 const MainShell: React.FC = () => {
-  const { user, cart } = useApp();
-  const [tab, setTab] = useState<TabKey>('home');
+  const {
+    user,
+    authBootstrapped,
+    cart,
+    activeTab,
+    setActiveTab,
+    toast,
+    authModalVisible,
+    setAuthModalVisible,
+  } = useApp();
 
-  if (!user) return <AuthScreen />;
+  if (!authBootstrapped) {
+    return (
+      <View style={styles.splash}>
+        <ActivityIndicator size="large" color={COLORS.primary} />
+      </View>
+    );
+  }
 
-  const isStaff = user.role !== 'Customer';
+  const isInternal = !!user && user.role !== 'Customer';
   const totalCartItems = cart.reduce((s, c) => s + c.quantity, 0);
 
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={styles.root}>
       <StatusBar style="dark" />
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>🛒 FreshMart O2O</Text>
-        <Text style={styles.headerRole}>{user.fullName} ({user.role})</Text>
+
+      <View style={styles.screenArea}>
+        {activeTab === 'home' && <HomeScreen />}
+        {activeTab === 'ai' && <AiAssistantScreen />}
+        {activeTab === 'cart' && <CartScreen />}
+        {activeTab === 'member' && <MemberQrScreen />}
+        {activeTab === 'ops' && isInternal && <OperationsScreen />}
+        {activeTab === 'scanner' && isInternal && <StaffScannerScreen />}
       </View>
 
-      <View style={{ flex: 1 }}>
-        {tab === 'home' && <HomeScreen />}
-        {tab === 'ai' && <AiAssistantScreen />}
-        {tab === 'cart' && <CartScreen />}
-        {tab === 'member' && <MemberQrScreen />}
-        {tab === 'scanner' && <StaffScannerScreen />}
-      </View>
+      <BottomTabBar
+        activeTab={activeTab}
+        onSelect={setActiveTab}
+        cartCount={totalCartItems}
+        userRole={user?.role}
+      />
 
-      <View style={styles.tabBar}>
-        <TouchableOpacity style={styles.tabItem} onPress={() => setTab('home')}>
-          <Text style={[styles.tabText, tab === 'home' && styles.tabActive]}>🏪 Mua sắm</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabItem} onPress={() => setTab('ai')}>
-          <Text style={[styles.tabText, tab === 'ai' && styles.tabActive]}>🤖 AI Thực đơn</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabItem} onPress={() => setTab('cart')}>
-          <Text style={[styles.tabText, tab === 'cart' && styles.tabActive]}>
-            🛒 Giỏ ({totalCartItems})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabItem} onPress={() => setTab('member')}>
-          <Text style={[styles.tabText, tab === 'member' && styles.tabActive]}>💳 QR / Đơn</Text>
-        </TouchableOpacity>
-        {isStaff && (
-          <TouchableOpacity style={styles.tabItem} onPress={() => setTab('scanner')}>
-            <Text style={[styles.tabText, tab === 'scanner' && styles.tabActive]}>📷 Quét mã</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-    </SafeAreaView>
+      <ToastBanner toast={toast} />
+      <BranchPickerModal />
+      <ServerConfigModal />
+
+      <Modal
+        visible={authModalVisible}
+        animationType="slide"
+        onRequestClose={() => setAuthModalVisible(false)}
+      >
+        <AuthScreen onClose={() => setAuthModalVisible(false)} />
+      </Modal>
+    </View>
   );
 };
 
 export default function App() {
   return (
-    <AppProvider>
-      <MainShell />
-    </AppProvider>
+    <SafeAreaProvider>
+      <AppProvider>
+        <MainShell />
+      </AppProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#f8fafc' },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  root: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  screenArea: {
+    flex: 1,
+  },
+  splash: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#065f46',
+    justifyContent: 'center',
   },
-  headerTitle: { color: '#fff', fontSize: 17, fontWeight: '800' },
-  headerRole: { color: '#a7f3d0', fontSize: 12, fontWeight: '600' },
-  tabBar: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
-    backgroundColor: '#fff',
-    paddingVertical: 10,
-  },
-  tabItem: { flex: 1, alignItems: 'center' },
-  tabText: { fontSize: 11, fontWeight: '600', color: '#64748b' },
-  tabActive: { color: '#059669', fontWeight: '800' },
 });

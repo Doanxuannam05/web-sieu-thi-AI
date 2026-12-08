@@ -70,7 +70,8 @@ public record VoucherDto(
     DateTime EndDate,
     int UsageLimit,
     int UsedCount,
-    bool IsActive
+    bool IsActive,
+    string? TargetProductName = null
 );
 
 public record CreateVoucherRequest(

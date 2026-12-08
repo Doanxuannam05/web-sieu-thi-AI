@@ -1,24 +1,40 @@
 {
   "expo": {
-    "name": "FreshMart O2O",
-    "slug": "freshmart-o2o",
+    "name": "WinMart Đà Nẵng O2O",
+    "slug": "winmart-danang-o2o",
+    "scheme": "winmart-o2o",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#F7F8FA",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Ứng dụng cần quyền Camera để nhân viên quét mã vạch sản phẩm."
+        "NSCameraUsageDescription": "Cho phép WinMart Đà Nẵng O2O dùng camera để quét mã vạch sản phẩm.",
+        "NSLocationWhenInUseUsageDescription": "Cho phép WinMart Đà Nẵng O2O truy cập vị trí để tìm chi nhánh gần nhất."
       }
     },
     "android": {
-      "permissions": ["CAMERA"]
+      "permissions": [
+        "CAMERA",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "web": {
+      "bundler": "metro"
     },
     "plugins": [
       [
         "expo-camera",
         {
-          "cameraPermission": "Cho phép FreshMart O2O dùng camera để quét mã vạch sản phẩm."
+          "cameraPermission": "Cho phép WinMart Đà Nẵng O2O dùng camera để quét mã vạch sản phẩm."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Cho phép WinMart Đà Nẵng O2O tìm chi nhánh gần bạn nhất."
         }
       ],
       "expo-secure-store"

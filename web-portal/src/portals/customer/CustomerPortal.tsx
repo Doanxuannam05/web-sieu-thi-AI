@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ShoppingBag,
@@ -14,6 +14,12 @@ import {
   User,
   QrCode,
   CheckCircle2,
+  Tag,
+  ChevronDown,
+  X,
+  Map as MapIcon,
+  Navigation,
+  ExternalLink,
 } from 'lucide-react';
 import { api, formatDate, formatVnd } from '../../services/api';
 import { createRealtimeConnection } from '../../services/realtime';
@@ -27,6 +33,14 @@ import {
 import { CustomerAuthModal } from './CustomerAuthModal';
 import { LuxuryBackdrop } from '../../components/LuxuryBackdrop';
 import { VietQrPaymentCard } from '../../components/VietQrPaymentCard';
+import { CustomerBranchMap } from '../../components/CustomerBranchMap';
+import { ProductImage } from '../../components/ProductImage';
+import {
+  buildGoogleMapAddressEmbedUrl,
+  buildGoogleMapCoordsEmbedUrl,
+  buildGoogleMapsDirectionsUrl,
+  buildGoogleMapsSearchUrl,
+} from '../../utils/maps';
 
 interface CustomerPortalProps {
   user: UserProfile | null;
@@ -40,13 +54,17 @@ interface CartItem {
   price: number;
   stock: number;
   quantity: number;
+  imageUrl?: string | null;
+  categoryName?: string;
 }
 
 const DIET_GOALS = ['Eat Clean', 'Gia đình có trẻ nhỏ', 'Nấu ăn nhanh', 'Tiết kiệm'];
 const PROFILE_PREF_TAGS = ['Eat Clean', 'Gia đình có trẻ nhỏ', 'Nấu ăn nhanh', 'Bữa sáng', 'Salad', 'Tiết kiệm'];
 
 export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChange }) => {
-  const [tab, setTab] = useState<'shop' | 'ai' | 'cart' | 'member' | 'profile'>('shop');
+  const [tab, setTab] = useState<'shop' | 'map' | 'ai' | 'cart' | 'member' | 'profile'>('shop');
+  const [mapFocusBranchId, setMapFocusBranchId] = useState<number | null>(null);
+  const [showDeliveryMapPreview, setShowDeliveryMapPreview] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
   const [branches, setBranches] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -54,8 +72,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [products, setProducts] = useState<any[]>([]);
+  const [productImageMap, setProductImageMap] = useState<Record<number, { imageUrl?: string | null; categoryName?: string }>>({});
   const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 8;
+  const PAGE_SIZE = 12;
   const [homeRecs, setHomeRecs] = useState<any[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [aprioriRecs, setAprioriRecs] = useState<any[]>([]);
@@ -71,6 +90,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paymentRefCode, setPaymentRefCode] = useState('');
   const [voucherCode, setVoucherCode] = useState('');
+  const [availableVouchers, setAvailableVouchers] = useState<any[]>([]);
+  const [loadingVouchers, setLoadingVouchers] = useState(false);
+  const [voucherPickerOpen, setVoucherPickerOpen] = useState(false);
+  const voucherBoxRef = useRef<HTMLDivElement | null>(null);
   const [pointsToRedeem, setPointsToRedeem] = useState(0);
   const [submittingOrder, setSubmittingOrder] = useState(false);
 
@@ -141,6 +164,50 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     setTimeout(() => setToast(''), 4500);
   };
 
+  const loadAvailableVouchers = async () => {
+    if (!branchId) return;
+    setLoadingVouchers(true);
+    try {
+      const { data } = await api.get('/vouchers/available', { params: { branchId } });
+      setAvailableVouchers(data);
+    } catch (err: any) {
+      if (err.response?.status === 404) {
+        try {
+          const { data } = await api.get('/vouchers', {
+            params: { branchId, onlyActive: true },
+          });
+          setAvailableVouchers(data);
+        } catch {
+          setAvailableVouchers([]);
+        }
+      } else {
+        setAvailableVouchers([]);
+      }
+    } finally {
+      setLoadingVouchers(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAvailableVouchers();
+  }, [branchId, user?.id]);
+
+  useEffect(() => {
+    if (tab === 'cart') {
+      loadAvailableVouchers();
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (voucherBoxRef.current && !voucherBoxRef.current.contains(e.target as Node)) {
+        setVoucherPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   useEffect(() => {
     Promise.all([api.get('/branches'), api.get('/products/categories')]).then(([bRes, cRes]) => {
       setBranches(bRes.data);
@@ -155,7 +222,16 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       .get(`/products/branch/${branchId}`, {
         params: { search: search || undefined, categoryId: selectedCategory || undefined },
       })
-      .then((res) => setProducts(res.data));
+      .then((res) => {
+        setProducts(res.data);
+        setProductImageMap((prev) => {
+          const next = { ...prev };
+          (res.data || []).forEach((p: any) => {
+            next[p.productId] = { imageUrl: p.imageUrl, categoryName: p.categoryName };
+          });
+          return next;
+        });
+      });
   };
 
   useEffect(() => {
@@ -255,16 +331,29 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
   const addToCart = (item: Omit<CartItem, 'quantity'>, qty = 1) => {
     if (item.stock <= 0) return;
+    const mapped = productImageMap[item.productId];
+    const enrichedItem: Omit<CartItem, 'quantity'> = {
+      ...item,
+      imageUrl: item.imageUrl ?? mapped?.imageUrl ?? null,
+      categoryName: item.categoryName ?? mapped?.categoryName,
+    };
     setCart((prev) => {
-      const ex = prev.find((c) => c.productId === item.productId);
+      const ex = prev.find((c) => c.productId === enrichedItem.productId);
       if (ex) {
         return prev.map((c) =>
-          c.productId === item.productId ? { ...c, quantity: Math.min(c.stock, c.quantity + qty) } : c
+          c.productId === enrichedItem.productId
+            ? {
+                ...c,
+                imageUrl: c.imageUrl ?? enrichedItem.imageUrl,
+                categoryName: c.categoryName ?? enrichedItem.categoryName,
+                quantity: Math.min(c.stock, c.quantity + qty),
+              }
+            : c
         );
       }
-      return [...prev, { ...item, quantity: Math.min(item.stock, qty) }];
+      return [...prev, { ...enrichedItem, quantity: Math.min(enrichedItem.stock, qty) }];
     });
-    showToast(`Đã thêm ${item.name}`);
+    showToast(`Đã thêm ${enrichedItem.name}`);
   };
 
   const openCheckoutModal = () => {
@@ -329,6 +418,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       }
       setTab('member');
       loadMemberData();
+      loadAvailableVouchers();
     } catch (err: any) {
       alert(err.response?.data?.error || 'Đặt hàng thất bại.');
     } finally {
@@ -507,6 +597,62 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
   const totalCartCount = cart.reduce((s, c) => s + c.quantity, 0);
   const subTotal = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+
+  const evaluateVoucher = (v: any) => {
+    const minOrder = v.minOrderAmount || 0;
+    const meetsMin = subTotal >= minOrder;
+    const meetsTarget =
+      !v.targetProductId || cart.some((c) => c.productId === v.targetProductId);
+    let discount =
+      v.discountType === 'Percentage'
+        ? Math.round((subTotal * (v.discountValue || 0)) / 100)
+        : v.discountValue || 0;
+    if (v.maxDiscountAmount && discount > v.maxDiscountAmount) {
+      discount = v.maxDiscountAmount;
+    }
+    discount = Math.min(subTotal, Math.max(0, discount));
+    return {
+      eligible: meetsMin && meetsTarget,
+      meetsMin,
+      meetsTarget,
+      shortfall: Math.max(0, minOrder - subTotal),
+      estimatedDiscount: discount,
+    };
+  };
+
+  const normalizedVoucherCode = voucherCode.trim().toUpperCase();
+  const selectedVoucher =
+    availableVouchers.find((v) => v.code?.toUpperCase() === normalizedVoucherCode) || null;
+  const selectedVoucherEval = selectedVoucher ? evaluateVoucher(selectedVoucher) : null;
+  const voucherDiscount =
+    selectedVoucher && selectedVoucherEval?.eligible
+      ? selectedVoucherEval.estimatedDiscount
+      : 0;
+  const maxRedeemablePoints = loyalty
+    ? Math.min(loyalty.pointsBalance, Math.floor(Math.max(0, subTotal - voucherDiscount) / 1000))
+    : 0;
+  const effectivePointsDiscount = Math.min(
+    pointsToRedeem * 1000,
+    Math.max(0, subTotal - voucherDiscount)
+  );
+  const finalTotal = Math.max(0, subTotal - voucherDiscount - effectivePointsDiscount);
+
+  const visibleVouchers = [...availableVouchers]
+    .filter((v) => {
+      if (!normalizedVoucherCode) return true;
+      if (selectedVoucher) return true;
+      return (
+        v.code?.toUpperCase().includes(normalizedVoucherCode) ||
+        v.name?.toLowerCase().includes(normalizedVoucherCode.toLowerCase())
+      );
+    })
+    .sort((a, b) => {
+      const ea = evaluateVoucher(a);
+      const eb = evaluateVoucher(b);
+      if (ea.eligible !== eb.eligible) return ea.eligible ? -1 : 1;
+      return eb.estimatedDiscount - ea.estimatedDiscount;
+    });
+
   const activeBranch = branches.find((b) => b.id === branchId);
   const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
   const paginatedProducts = products.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -517,6 +663,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
   const tabs = [
     { key: 'shop' as const, label: 'Mua sắm', icon: ShoppingBag },
+    { key: 'map' as const, label: 'Bản đồ', icon: MapIcon },
     { key: 'ai' as const, label: 'AI Trợ lý', icon: Sparkles },
     { key: 'cart' as const, label: 'Giỏ hàng', icon: ShoppingCart, badge: totalCartCount },
     { key: 'member' as const, label: 'Lịch sử', icon: CreditCard },
@@ -542,6 +689,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                 onChange={(e) => {
                   setBranchId(Number(e.target.value));
                   setCart([]);
+                  setVoucherCode('');
+                  setVoucherPickerOpen(false);
                 }}
                 className="bg-transparent text-slate-700 font-semibold outline-none cursor-pointer"
               >
@@ -719,35 +868,50 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     <h3 className="font-bold text-sm text-slate-900">Gợi ý riêng cho bạn</h3>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {homeRecs.map((r) => (
-                      <motion.div
-                        key={r.productId}
-                        whileHover={{ y: -3 }}
-                        className="bg-white rounded-2xl p-4 border border-slate-200/70 shadow-sm hover:shadow-md transition flex flex-col justify-between"
-                      >
-                        <div>
-                          <p className="font-bold text-sm text-slate-900">{r.name}</p>
-                          <p className="text-[11px] text-slate-500 mt-1 line-clamp-1">{r.reason}</p>
-                        </div>
-                        <div className="mt-4 flex items-center justify-between">
-                          <span className="font-extrabold text-slate-900 text-sm">{formatVnd(r.price)}</span>
-                          <button
-                            onClick={() =>
-                              addToCart({
-                                productId: r.productId,
-                                name: r.name,
-                                unit: r.unit,
-                                price: r.price,
-                                stock: r.stockAvailable,
-                              })
-                            }
-                            className="w-8 h-8 rounded-full bg-slate-900 hover:bg-rose-600 text-white flex items-center justify-center transition cursor-pointer"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </motion.div>
-                    ))}
+                    {homeRecs.map((r) => {
+                      const imgMeta = productImageMap[r.productId];
+                      return (
+                        <motion.div
+                          key={r.productId}
+                          whileHover={{ y: -3 }}
+                          className="bg-white rounded-2xl p-3.5 border border-slate-200/70 shadow-sm hover:shadow-md transition flex flex-col justify-between"
+                        >
+                          <div className="flex items-start gap-3">
+                            <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-slate-100">
+                              <ProductImage
+                                src={imgMeta?.imageUrl}
+                                alt={r.name}
+                                categoryName={imgMeta?.categoryName}
+                                iconClassName="w-5 h-5"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-bold text-sm text-slate-900 line-clamp-2 leading-snug">{r.name}</p>
+                              <p className="text-[11px] text-slate-500 mt-1 line-clamp-1">{r.reason}</p>
+                            </div>
+                          </div>
+                          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between">
+                            <span className="font-extrabold text-slate-900 text-sm">{formatVnd(r.price)}</span>
+                            <button
+                              onClick={() =>
+                                addToCart({
+                                  productId: r.productId,
+                                  name: r.name,
+                                  unit: r.unit,
+                                  price: r.price,
+                                  stock: r.stockAvailable,
+                                  imageUrl: imgMeta?.imageUrl,
+                                  categoryName: imgMeta?.categoryName,
+                                })
+                              }
+                              className="w-8 h-8 rounded-full bg-slate-900 hover:bg-rose-600 text-white flex items-center justify-center transition cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </motion.div>
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -773,21 +937,37 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                         key={p.productId}
                         whileHover={{ y: -4 }}
                         transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                        className="bg-white rounded-2xl border border-slate-200/70 p-5 flex flex-col justify-between shadow-sm hover:shadow-xl hover:shadow-slate-200/50 transition-shadow"
+                        className="group bg-white rounded-2xl border border-slate-200/70 overflow-hidden flex flex-col justify-between shadow-sm hover:shadow-xl hover:shadow-slate-200/50 transition-shadow"
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-3">
-                            <span className="text-[11px] font-medium text-slate-400">{p.categoryName}</span>
+                          <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                            <ProductImage
+                              src={p.imageUrl}
+                              alt={p.name}
+                              categoryName={p.categoryName}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              iconClassName="w-10 h-10"
+                            />
                             {p.hasNearExpiryBatch && (
-                              <span className="w-2 h-2 rounded-full bg-amber-500" title="Ưu đãi xả kho cận date" />
+                              <span
+                                className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-amber-50/95 border border-amber-200 text-amber-800 text-[10px] font-bold shadow-xs"
+                                title="Ưu đãi xả kho cận date"
+                              >
+                                Cận date
+                              </span>
                             )}
                           </div>
-                          <h4 className="font-bold text-slate-900 text-sm leading-snug">{p.name}</h4>
-                          <p className="text-xs text-slate-400 mt-1.5">
-                            Còn {p.totalStock} {p.unit}
-                          </p>
+                          <div className="p-4 pb-0">
+                            <span className="text-[11px] font-medium text-slate-400">{p.categoryName}</span>
+                            <h4 className="font-bold text-slate-900 text-sm leading-snug mt-0.5 line-clamp-2 min-h-[2.5rem]">
+                              {p.name}
+                            </h4>
+                            <p className="text-xs text-slate-400 mt-1">
+                              Còn {p.totalStock} {p.unit}
+                            </p>
+                          </div>
                         </div>
-                        <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between">
+                        <div className="p-4 pt-3 mt-3 border-t border-slate-100 flex items-center justify-between">
                           <span className="font-extrabold text-base text-slate-900">{formatVnd(p.effectivePrice)}</span>
                           <motion.button
                             whileTap={{ scale: 0.92 }}
@@ -799,6 +979,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                                 unit: p.unit,
                                 price: p.effectivePrice,
                                 stock: p.totalStock,
+                                imageUrl: p.imageUrl,
+                                categoryName: p.categoryName,
                               })
                             }
                             className="px-3.5 py-1.5 rounded-full bg-slate-900 hover:bg-rose-600 text-white text-xs font-semibold transition disabled:opacity-30 cursor-pointer"
@@ -843,6 +1025,33 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   </div>
                 )}
               </section>
+            </motion.div>
+          )}
+
+          {/* TAB 1B: GOOGLE MAPS BRANCH LOCATOR */}
+          {tab === 'map' && (
+            <motion.div
+              key="tab-map"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+            >
+              <CustomerBranchMap
+                branches={branches}
+                activeBranchId={branchId}
+                initialFocusBranchId={mapFocusBranchId}
+                onSelectBranch={(nextBranchId) => {
+                  if (nextBranchId !== branchId) {
+                    setBranchId(nextBranchId);
+                    setCart([]);
+                    setVoucherCode('');
+                    setVoucherPickerOpen(false);
+                  }
+                  const chosen = branches.find((b) => b.id === nextBranchId);
+                  showToast(`Đã chọn ${chosen?.name || 'chi nhánh'}`);
+                  setTab('shop');
+                }}
+              />
             </motion.div>
           )}
 
@@ -1192,12 +1401,24 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     <p className="text-sm text-slate-400 py-10 text-center">Giỏ hàng đang trống.</p>
                   ) : (
                     <div className="divide-y divide-slate-100">
-                      {cart.map((item) => (
-                        <div key={item.productId} className="py-3.5 flex items-center justify-between gap-3">
-                          <div className="flex-1">
-                            <p className="font-semibold text-sm text-slate-900">{item.name}</p>
-                            <p className="text-xs text-slate-500 mt-0.5">{formatVnd(item.price)}</p>
-                          </div>
+                      {cart.map((item) => {
+                        const imgMeta = productImageMap[item.productId];
+                        return (
+                          <div key={item.productId} className="py-3.5 flex items-center justify-between gap-3">
+                            <div className="w-14 h-14 rounded-xl overflow-hidden border border-slate-100 shrink-0">
+                              <ProductImage
+                                src={item.imageUrl ?? imgMeta?.imageUrl}
+                                alt={item.name}
+                                categoryName={item.categoryName ?? imgMeta?.categoryName}
+                                iconClassName="w-5 h-5"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="font-semibold text-sm text-slate-900 truncate">{item.name}</p>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {formatVnd(item.price)} / {item.unit}
+                              </p>
+                            </div>
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() =>
@@ -1226,7 +1447,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                             </button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1237,43 +1459,247 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                       Thường mua kèm <span className="font-normal text-slate-400">({aprioriStrategy})</span>
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {aprioriRecs.map((r) => (
-                        <div key={r.productId} className="p-3.5 rounded-2xl bg-slate-50 flex justify-between items-center gap-2">
-                          <div>
-                            <p className="text-xs font-bold text-slate-900">{r.name}</p>
-                            <p className="text-[11px] text-slate-500 mt-0.5">{formatVnd(r.price)}</p>
+                      {aprioriRecs.map((r) => {
+                        const imgMeta = productImageMap[r.productId];
+                        return (
+                          <div key={r.productId} className="p-3 rounded-2xl bg-slate-50 flex justify-between items-center gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-11 h-11 rounded-xl overflow-hidden border border-slate-200/70 shrink-0">
+                                <ProductImage
+                                  src={imgMeta?.imageUrl}
+                                  alt={r.name}
+                                  categoryName={imgMeta?.categoryName}
+                                  iconClassName="w-4 h-4"
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-900 line-clamp-1">{r.name}</p>
+                                <p className="text-[11px] text-slate-500 mt-0.5">{formatVnd(r.price)}</p>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() =>
+                                addToCart({
+                                  productId: r.productId,
+                                  name: r.name,
+                                  unit: r.unit,
+                                  price: r.price,
+                                  stock: r.stockAvailable,
+                                  imageUrl: imgMeta?.imageUrl,
+                                  categoryName: imgMeta?.categoryName,
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                            >
+                              + Thêm
+                            </button>
                           </div>
-                          <button
-                            onClick={() =>
-                              addToCart({
-                                productId: r.productId,
-                                name: r.name,
-                                unit: r.unit,
-                                price: r.price,
-                                stock: r.stockAvailable,
-                              })
-                            }
-                            className="px-3 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            + Thêm
-                          </button>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
               </div>
 
               <div className="lg:col-span-5 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-4 h-fit">
-                <h3 className="font-bold text-base text-slate-900">Tóm tắt đơn hàng</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-base text-slate-900">Tóm tắt đơn hàng</h3>
+                  {availableVouchers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoucherPickerOpen((o) => !o);
+                        loadAvailableVouchers();
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
+                    >
+                      <Tag className="w-3 h-3" />
+                      {availableVouchers.length} voucher khả dụng
+                    </button>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <input
-                    value={voucherCode}
-                    onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
-                    placeholder="Mã Voucher"
-                    className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs uppercase outline-none focus:bg-white"
-                  />
+                  <div ref={voucherBoxRef} className="relative">
+                    <div className="relative flex items-center">
+                      <input
+                        value={voucherCode}
+                        onFocus={() => {
+                          setVoucherPickerOpen(true);
+                          loadAvailableVouchers();
+                        }}
+                        onClick={() => {
+                          setVoucherPickerOpen(true);
+                        }}
+                        onChange={(e) => {
+                          setVoucherCode(e.target.value.toUpperCase());
+                          setVoucherPickerOpen(true);
+                        }}
+                        placeholder="Mã Voucher"
+                        className="w-full pl-3.5 pr-12 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs uppercase font-mono outline-none focus:bg-white focus:border-slate-400"
+                      />
+                      <div className="absolute right-2 flex items-center gap-1">
+                        {voucherCode && (
+                          <button
+                            type="button"
+                            onClick={() => setVoucherCode('')}
+                            title="Bỏ mã voucher"
+                            className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !voucherPickerOpen;
+                            setVoucherPickerOpen(next);
+                            if (next) loadAvailableVouchers();
+                          }}
+                          title="Chọn voucher khả dụng"
+                          className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
+                        >
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform ${
+                              voucherPickerOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    <AnimatePresence>
+                      {voucherPickerOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                          transition={{ duration: 0.15 }}
+                          className="absolute left-0 sm:right-0 sm:w-[360px] mt-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+                        >
+                          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5">
+                              <Tag className="w-3.5 h-3.5 text-rose-600" />
+                              Voucher khả dụng ({visibleVouchers.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setVoucherPickerOpen(false)}
+                              className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 cursor-pointer"
+                            >
+                              Đóng
+                            </button>
+                          </div>
+
+                          <div className="max-h-72 overflow-y-auto p-2.5 space-y-2">
+                            {loadingVouchers ? (
+                              <p className="text-xs text-slate-400 text-center py-6">
+                                Đang tải voucher khả dụng...
+                              </p>
+                            ) : visibleVouchers.length === 0 ? (
+                              <p className="text-xs text-slate-400 text-center py-6 px-3">
+                                Không còn voucher nào khả dụng cho tài khoản của bạn tại chi nhánh này.
+                              </p>
+                            ) : (
+                              visibleVouchers.map((v) => {
+                                const evalRes = evaluateVoucher(v);
+                                const isSelected =
+                                  normalizedVoucherCode === v.code?.toUpperCase();
+                                const remaining = Math.max(
+                                  0,
+                                  (v.usageLimit || 0) - (v.usedCount || 0)
+                                );
+                                return (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    disabled={!evalRes.eligible}
+                                    onClick={() => {
+                                      setVoucherCode(isSelected ? '' : v.code);
+                                      setVoucherPickerOpen(false);
+                                    }}
+                                    className={`w-full text-left p-3 rounded-xl border transition ${
+                                      isSelected
+                                        ? 'border-rose-500 bg-rose-50/70'
+                                        : evalRes.eligible
+                                        ? 'border-slate-200 bg-white hover:border-slate-900 cursor-pointer'
+                                        : 'border-slate-100 bg-slate-50/80 opacity-65 cursor-not-allowed'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[11px] font-bold">
+                                          {v.code}
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold">
+                                          {v.voucherType === 'NearExpiryClearance'
+                                            ? 'Xả cận date'
+                                            : v.voucherType === 'Holiday'
+                                            ? 'Dịp lễ'
+                                            : 'Ưu đãi'}
+                                        </span>
+                                      </div>
+                                      <span className="text-[11px] font-bold text-rose-600 shrink-0">
+                                        {v.discountType === 'Percentage'
+                                          ? `-${v.discountValue}%`
+                                          : `-${formatVnd(v.discountValue)}`}
+                                      </span>
+                                    </div>
+
+                                    <p className="text-xs font-semibold text-slate-900 mt-1.5">
+                                      {v.name}
+                                    </p>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-1 mt-1.5 text-[11px] text-slate-500">
+                                      <span>
+                                        Đơn tối thiểu {formatVnd(v.minOrderAmount)}
+                                        {v.maxDiscountAmount
+                                          ? ` · Tối đa ${formatVnd(v.maxDiscountAmount)}`
+                                          : ''}
+                                      </span>
+                                      <span>
+                                        HSD {formatDate(v.endDate)} · Còn {remaining} lượt
+                                      </span>
+                                    </div>
+
+                                    {v.targetProductName && (
+                                      <p className="text-[11px] text-slate-600 mt-1">
+                                        Áp dụng SP: <b>{v.targetProductName}</b>
+                                      </p>
+                                    )}
+
+                                    <div className="mt-2 flex items-center justify-between">
+                                      {evalRes.eligible ? (
+                                        <>
+                                          <span className="text-[11px] font-bold text-emerald-700">
+                                            Tiết kiệm {formatVnd(evalRes.estimatedDiscount)}
+                                          </span>
+                                          <span
+                                            className={`text-[11px] font-bold ${
+                                              isSelected ? 'text-rose-600' : 'text-slate-900'
+                                            }`}
+                                          >
+                                            {isSelected ? 'Đang chọn (Bỏ chọn)' : 'Áp dụng'}
+                                          </span>
+                                        </>
+                                      ) : (
+                                        <span className="text-[11px] font-semibold text-amber-700">
+                                          {!evalRes.meetsMin
+                                            ? `Mua thêm ${formatVnd(evalRes.shortfall)} để dùng mã`
+                                            : `Cần thêm "${v.targetProductName || 'sản phẩm chỉ định'}" vào giỏ`}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
                   <div className="relative">
                     <input
                       type="number"
@@ -1290,6 +1716,38 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     />
                   </div>
                 </div>
+
+                {selectedVoucher && selectedVoucherEval && (
+                  <div
+                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs ${
+                      selectedVoucherEval.eligible
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/70'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200/70'
+                    }`}
+                  >
+                    {selectedVoucherEval.eligible ? (
+                      <span>
+                        Áp dụng <b>{selectedVoucher.code}</b>: giảm{' '}
+                        <b>{formatVnd(voucherDiscount)}</b>
+                      </span>
+                    ) : (
+                      <span>
+                        Mã <b>{selectedVoucher.code}</b>:{' '}
+                        {!selectedVoucherEval.meetsMin
+                          ? `cần mua thêm ${formatVnd(selectedVoucherEval.shortfall)}`
+                          : `cần có "${selectedVoucher.targetProductName || 'sản phẩm chỉ định'}" trong giỏ`}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setVoucherCode('')}
+                      className="font-semibold underline ml-2 shrink-0 cursor-pointer"
+                    >
+                      Bỏ mã
+                    </button>
+                  </div>
+                )}
+
                 {user && loyalty && (
                   <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
                     <span>
@@ -1298,11 +1756,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     {loyalty.pointsBalance > 0 && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setPointsToRedeem(
-                            Math.min(loyalty.pointsBalance, Math.floor(subTotal / 1000))
-                          )
-                        }
+                        onClick={() => setPointsToRedeem(maxRedeemablePoints)}
                         className="font-semibold text-rose-600 hover:underline cursor-pointer"
                       >
                         Dùng tối đa
@@ -1316,16 +1770,22 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     <span>Tạm tính ({totalCartCount} sản phẩm)</span>
                     <span>{formatVnd(subTotal)}</span>
                   </div>
-                  {pointsToRedeem > 0 && (
+                  {voucherDiscount > 0 && selectedVoucher && (
+                    <div className="flex justify-between text-xs text-emerald-700">
+                      <span>Giảm Voucher ({selectedVoucher.code})</span>
+                      <span>-{formatVnd(voucherDiscount)}</span>
+                    </div>
+                  )}
+                  {effectivePointsDiscount > 0 && (
                     <div className="flex justify-between text-xs text-emerald-700">
                       <span>Giảm từ đổi điểm</span>
-                      <span>-{formatVnd(pointsToRedeem * 1000)}</span>
+                      <span>-{formatVnd(effectivePointsDiscount)}</span>
                     </div>
                   )}
                   <div className="flex justify-between items-center pt-2">
                     <span className="text-sm font-semibold text-slate-800">Tổng thanh toán</span>
                     <span className="text-2xl font-extrabold text-slate-900">
-                      {formatVnd(Math.max(0, subTotal - pointsToRedeem * 1000))}
+                      {formatVnd(finalTotal)}
                     </span>
                   </div>
                 </div>
@@ -1696,10 +2156,19 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           <div className="space-y-1.5">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-800 mb-2">Hệ thống cơ sở Đà Nẵng</p>
             {branches.map((b) => (
-              <p key={b.id} className="truncate">
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => {
+                  setMapFocusBranchId(b.id);
+                  setTab('map');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="block w-full text-left truncate hover:text-rose-600 transition cursor-pointer"
+              >
                 <span className="font-mono font-semibold text-slate-700 mr-1.5">{b.code}</span>
                 {b.name} — {b.address}
-              </p>
+              </button>
             ))}
           </div>
           <div className="space-y-1.5 md:text-right">
@@ -1789,36 +2258,110 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                 </div>
 
                 {fulfillment === 2 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Quận / Huyện (Đà Nẵng)</label>
-                      <select
-                        value={district}
-                        onChange={(e) => setDistrict(e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-slate-900"
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">Quận / Huyện (Đà Nẵng)</label>
+                        <select
+                          value={district}
+                          onChange={(e) => setDistrict(e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-slate-900"
+                        >
+                          <option>Quận Hải Châu, TP. Đà Nẵng</option>
+                          <option>Quận Sơn Trà, TP. Đà Nẵng</option>
+                          <option>Quận Thanh Khê, TP. Đà Nẵng</option>
+                          <option>Quận Ngũ Hành Sơn, TP. Đà Nẵng</option>
+                          <option>Quận Cẩm Lệ, TP. Đà Nẵng</option>
+                          <option>Quận Liên Chiểu, TP. Đà Nẵng</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">Số nhà, tên đường</label>
+                        <input
+                          value={address}
+                          onChange={(e) => setAddress(e.target.value)}
+                          placeholder="45 Bạch Đằng..."
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-slate-900"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowDeliveryMapPreview((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
                       >
-                        <option>Quận Hải Châu, TP. Đà Nẵng</option>
-                        <option>Quận Sơn Trà, TP. Đà Nẵng</option>
-                        <option>Quận Thanh Khê, TP. Đà Nẵng</option>
-                        <option>Quận Ngũ Hành Sơn, TP. Đà Nẵng</option>
-                        <option>Quận Cẩm Lệ, TP. Đà Nẵng</option>
-                        <option>Quận Liên Chiểu, TP. Đà Nẵng</option>
-                      </select>
+                        <MapIcon className="w-3.5 h-3.5" />
+                        <span>
+                          {showDeliveryMapPreview
+                            ? 'Ẩn bản đồ vị trí giao'
+                            : 'Xem vị trí giao trên Google Maps'}
+                        </span>
+                      </button>
+
+                      {address.trim() && (
+                        <a
+                          href={buildGoogleMapsSearchUrl(`${address.trim()}, ${district}`)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-950"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Mở Google Maps
+                        </a>
+                      )}
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Số nhà, tên đường</label>
-                      <input
-                        value={address}
-                        onChange={(e) => setAddress(e.target.value)}
-                        placeholder="45 Bạch Đằng..."
-                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-slate-900"
-                        required
-                      />
-                    </div>
+
+                    {showDeliveryMapPreview && address.trim() && (
+                      <div className="h-[200px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100">
+                        <iframe
+                          title="Google Maps - Địa chỉ giao hàng"
+                          src={buildGoogleMapAddressEmbedUrl(`${address.trim()}, ${district}`)}
+                          className="w-full h-full border-0"
+                          loading="lazy"
+                          referrerPolicy="no-referrer-when-downgrade"
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                    Nhận trực tiếp tại quầy: <b>{activeBranch?.name}</b> ({activeBranch?.address})
+                  <div className="space-y-2.5">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Nhận trực tiếp tại quầy: <b>{activeBranch?.name}</b> ({activeBranch?.address})
+                      </span>
+                      {activeBranch && (
+                        <a
+                          href={buildGoogleMapsDirectionsUrl(
+                            activeBranch.latitude,
+                            activeBranch.longitude
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          Chỉ đường Google Maps
+                        </a>
+                      )}
+                    </div>
+
+                    {activeBranch && (
+                      <div className="h-[200px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100">
+                        <iframe
+                          title={`Google Maps - ${activeBranch.name}`}
+                          src={buildGoogleMapCoordsEmbedUrl(
+                            activeBranch.latitude,
+                            activeBranch.longitude
+                          )}
+                          className="w-full h-full border-0"
+                          loading="lazy"
+                          referrerPolicy="no-referrer-when-downgrade"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1859,7 +2402,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
                 {paymentMethod === 3 && (
                   <VietQrPaymentCard
-                    amount={Math.max(0, subTotal - pointsToRedeem * 1000)}
+                    amount={finalTotal}
                     transferNote={paymentRefCode}
                   />
                 )}
@@ -1870,7 +2413,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                 <div>
                   <p className="text-xs text-slate-500">Tổng thanh toán ({totalCartCount} sản phẩm)</p>
                   <p className="text-2xl font-extrabold text-slate-950">
-                    {formatVnd(Math.max(0, subTotal - pointsToRedeem * 1000))}
+                    {formatVnd(finalTotal)}
                   </p>
                 </div>
                 <button

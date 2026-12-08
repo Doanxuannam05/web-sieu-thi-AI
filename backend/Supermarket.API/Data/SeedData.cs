@@ -13,6 +13,7 @@ public static class SeedData
         if (await context.Branches.AnyAsync())
         {
             await SyncDefaultStoreAccountsAsync(context);
+            await SyncExpandedCatalogAndImagesAsync(context);
             return;
         }
 
@@ -362,6 +363,8 @@ public static class SeedData
         };
         context.Orders.Add(pendingOrder);
         await context.SaveChangesAsync();
+
+        await SyncExpandedCatalogAndImagesAsync(context);
     }
 
     private static async Task EnsureSchemaUpToDateAsync(AppDbContext context)
@@ -454,6 +457,15 @@ public static class SeedData
 
         bool changed = false;
 
+        var adminUser = await context.Users.FirstOrDefaultAsync(
+            u => u.PhoneNumber == "0900000001" || u.Email == "admin@winmart-dn.vn"
+        );
+        if (adminUser != null && string.IsNullOrWhiteSpace(adminUser.Username))
+        {
+            adminUser.Username = "admin.ql";
+            changed = true;
+        }
+
         foreach (var acc in accounts)
         {
             if (!branches.TryGetValue(acc.BranchCode, out var bid)) continue;
@@ -523,5 +535,279 @@ public static class SeedData
                 await context.SaveChangesAsync();
             }
         }
+    }
+
+    private record CatalogCategorySeed(string Slug, string Name, string Description, string Icon);
+
+    private record CatalogProductSeed(
+        string Barcode,
+        string Name,
+        string CategorySlug,
+        string Unit,
+        decimal BasePrice,
+        string ImageUrl,
+        string NutritionTags,
+        string Description
+    );
+
+    private static async Task SyncExpandedCatalogAndImagesAsync(AppDbContext context)
+    {
+        var categorySeeds = new List<CatalogCategorySeed>
+        {
+            new("rau-cu-qua", "Rau củ quả", "Rau xanh, củ quả tươi sạch mỗi ngày", "🥬"),
+            new("thit-hai-san", "Thịt & Hải sản", "Thịt heo, bò, gà và hải sản tươi sống", "🥩"),
+            new("trai-cay-tuoi", "Trái cây tươi", "Trái cây nội địa và nhập khẩu tươi ngon", "🍎"),
+            new("sua-trung", "Sữa & Trứng", "Sữa tươi, sữa chua, phô mai, trứng gà sạch", "🥛"),
+            new("do-kho-gia-vi", "Đồ khô & Gia vị", "Gạo, mì, bún, dầu ăn, gia vị nêm", "🍜"),
+            new("do-uong", "Đồ uống", "Nước ép, trà, cà phê, nước giải khát", "🧃"),
+            new("banh-keo", "Bánh kẹo & Ăn vặt", "Bánh mì, snack, hạt dinh dưỡng, sô-cô-la", "🍞"),
+            new("thuc-pham-dong-lanh", "Thực phẩm đông lạnh", "Há cảo, xúc xích, chả giò, kem tươi đông lạnh", "❄️"),
+            new("hoa-my-pham-gia-dung", "Hóa mỹ phẩm & Gia dụng", "Nước giặt, nước rửa chén, giấy vệ sinh", "🧴"),
+            new("cham-soc-ca-nhan", "Chăm sóc cá nhân & Mẹ Bé", "Dầu gội, kem đánh răng, khăn ướt em bé", "🧼")
+        };
+
+        var existingCategories = await context.Categories.ToDictionaryAsync(c => c.Slug, StringComparer.OrdinalIgnoreCase);
+        bool catChanged = false;
+        foreach (var seed in categorySeeds)
+        {
+            if (!existingCategories.ContainsKey(seed.Slug))
+            {
+                var cat = new Category
+                {
+                    Slug = seed.Slug,
+                    Name = seed.Name,
+                    Description = seed.Description,
+                    Icon = seed.Icon
+                };
+                context.Categories.Add(cat);
+                existingCategories[seed.Slug] = cat;
+                catChanged = true;
+            }
+        }
+        if (catChanged)
+        {
+            await context.SaveChangesAsync();
+            existingCategories = await context.Categories.ToDictionaryAsync(c => c.Slug, StringComparer.OrdinalIgnoreCase);
+        }
+
+        var productSeeds = new List<CatalogProductSeed>
+        {
+            // Rau củ quả (6)
+            new("8934563111028", "Bông cải xanh Đà Lạt 400g", "rau-cu-qua", "Bông", 24000, "/images/products/bong-cai-xanh.jpg", "Eat Clean,Rau xanh,Gia đình có trẻ nhỏ", "Bông cải xanh tươi giòn giàu chất xơ"),
+            new("8934563111035", "Cà chua bi hữu cơ 300g", "rau-cu-qua", "Hộp", 28000, "/images/products/ca-chua-bi.jpg", "Eat Clean,Salad,Nấu ăn nhanh", "Cà chua bi ngọt thanh trồng thủy canh"),
+            new("8934563111165", "Rau xà lách thủy canh 300g", "rau-cu-qua", "Gói", 19000, "/images/products/rau-xa-lach.jpg", "Eat Clean,Rau xanh,Salad", "Xà lách giòn ngọt trồng thủy canh sạch"),
+            new("8934563111172", "Cà rốt Đà Lạt tươi 500g", "rau-cu-qua", "Túi", 16000, "/images/products/ca-rot-da-lat.jpg", "Eat Clean,Gia đình có trẻ nhỏ,Rau củ", "Cà rốt tươi giòn ngọt trồng tại Đà Lạt"),
+            new("8934563111189", "Khoai lang mật Đà Lạt 1kg", "rau-cu-qua", "Túi", 32000, "/images/products/khoai-lang-mat.jpg", "Eat Clean,Tinh bột tốt,Bữa sáng", "Khoai lang mật dẻo ngọt giàu chất xơ"),
+            new("8934563111196", "Nấm kim châm Hàn Quốc 150g", "rau-cu-qua", "Gói", 18000, "/images/products/nam-kim-cham.jpg", "Eat Clean,Nấu ăn nhanh,Lẩu", "Nấm kim châm trắng giòn ngọt đóng gói sạch"),
+
+            // Thịt & Hải sản (6)
+            new("8934563111011", "Ức gà phi lê tươi 500g", "thit-hai-san", "Khay", 52000, "/images/products/uc-ga-phi-le.jpg", "Eat Clean,Protein,Nấu ăn nhanh", "Ức gà sạch đóng khay tiêu chuẩn VietGAP"),
+            new("8934563111042", "Thịt ba rọi heo VietGAP 500g", "thit-hai-san", "Khay", 85000, "/images/products/thit-ba-roi.jpg", "Gia đình,Truyền thống,Protein", "Thịt ba rọi tươi cắt lát vừa ăn"),
+            new("8934563111059", "Cá hồi phi lê Na Uy 300g", "thit-hai-san", "Khay", 145000, "/images/products/ca-hoi-phi-le.jpg", "Eat Clean,Gia đình có trẻ nhỏ,Omega-3", "Cá hồi tươi nhập khẩu giàu Omega-3"),
+            new("8934563111202", "Thịt thăn bò Úc tươi 300g", "thit-hai-san", "Khay", 129000, "/images/products/thit-than-bo.jpg", "Protein,Gia đình,Eat Clean", "Thịt thăn bò Úc mềm ngọt cắt lát chuẩn steak"),
+            new("8934563111219", "Tôm thẻ tươi sạch 400g", "thit-hai-san", "Khay", 115000, "/images/products/tom-the-tuoi.jpg", "Protein,Hải sản,Gia đình có trẻ nhỏ", "Tôm thẻ tươi ngọt thịt đóng khay mát mỗi ngày"),
+            new("8934563111226", "Thịt heo xay sạch MeatDeli 400g", "thit-hai-san", "Khay", 64000, "/images/products/thit-heo-xay.jpg", "Gia đình,Nấu ăn nhanh,Protein", "Thịt heo mát xay sẵn tiện lợi nấu canh, xào"),
+
+            // Trái cây tươi (5)
+            new("8934563111233", "Táo Envy New Zealand 1kg", "trai-cay-tuoi", "Túi", 119000, "/images/products/tao-envy.jpg", "Eat Clean,Trái cây,Gia đình có trẻ nhỏ", "Táo Envy đỏ giòn ngọt đậm nhập khẩu New Zealand"),
+            new("8934563111240", "Chuối tiêu hồng chín cây 1kg", "trai-cay-tuoi", "Nải", 29000, "/images/products/chuoi-tieu.jpg", "Eat Clean,Bữa sáng,Tiết kiệm", "Chuối chín tự nhiên giàu kali và năng lượng"),
+            new("8934563111257", "Bơ sáp Đắk Lắk loại 1 (1kg)", "trai-cay-tuoi", "Túi", 59000, "/images/products/bo-sap-dak-lak.jpg", "Eat Clean,Salad,Gia đình có trẻ nhỏ", "Bơ sáp dẻo béo tự nhiên, thích hợp làm sinh tố và salad"),
+            new("8934563111264", "Cam sành Vĩnh Long 1kg", "trai-cay-tuoi", "Túi", 35000, "/images/products/cam-sanh.jpg", "Vitamin C,Gia đình,Tiết kiệm", "Cam sành mọng nước giàu Vitamin C tăng sức đề kháng"),
+            new("8934563111271", "Nho xanh không hạt Úc 500g", "trai-cay-tuoi", "Hộp", 115000, "/images/products/nho-xanh.jpg", "Trái cây,Eat Clean,Ăn vặt lành mạnh", "Nho xanh vỏ mỏng giòn tan, ngọt thanh không hạt"),
+
+            // Sữa & Trứng (5)
+            new("8934563111066", "Trứng gà ta sạch hộp 10 quả", "sua-trung", "Hộp", 36000, "/images/products/trung-ga-ta.jpg", "Eat Clean,Gia đình có trẻ nhỏ,Nấu ăn nhanh", "Trứng gà ta dinh dưỡng, vỏ sạch"),
+            new("8934563111073", "Sữa tươi Vinamilk ít đường 1L", "sua-trung", "Hộp", 34000, "/images/products/sua-tuoi-1l.jpg", "Gia đình có trẻ nhỏ,Bữa sáng,Eat Clean", "Sữa tươi tiệt trùng 100% ít đường"),
+            new("8934563111080", "Sữa chua không đường lốc 4 hộp", "sua-trung", "Lốc", 29000, "/images/products/sua-chua.jpg", "Eat Clean,Gia đình có trẻ nhỏ,Bữa sáng", "Sữa chua lên men tự nhiên tốt cho tiêu hóa"),
+            new("8934563111288", "Phô mai Con Bò Cười hộp 8 miếng", "sua-trung", "Hộp", 42000, "/images/products/pho-mai.jpg", "Gia đình có trẻ nhỏ,Bữa sáng,Canxi", "Phô mai béo mịn giàu canxi và vitamin D"),
+            new("8934563111295", "Sữa hạt óc chó hạnh nhân 1L", "sua-trung", "Hộp", 54000, "/images/products/sua-hat-hanh-nhan.jpg", "Eat Clean,Bữa sáng,Thuần chay", "Sữa thực vật từ hạt óc chó và hạnh nhân ít đường"),
+
+            // Đồ khô & Gia vị (6)
+            new("8934563111097", "Gạo ST25 thượng hạng túi 5kg", "do-kho-gia-vi", "Túi", 165000, "/images/products/gao-st25.jpg", "Gia đình,Truyền thống,Tinh bột", "Gạo thơm ST25 hạt dài dẻo mềm"),
+            new("8934563111103", "Gạo lứt huyết rồng túi 1kg", "do-kho-gia-vi", "Túi", 42000, "/images/products/gao-lut.jpg", "Eat Clean,Tinh bột tốt", "Gạo lứt giàu dinh dưỡng cho người ăn kiêng"),
+            new("8934563111110", "Mì ăn liền Hảo Hảo tôm chua cay (Lốc 5)", "do-kho-gia-vi", "Lốc", 22000, "/images/products/mi-an-lien.jpg", "Nấu ăn nhanh,Tiện lợi", "Mì tôm chua cay hương vị quen thuộc"),
+            new("8934563111127", "Nước mắm Phú Quốc 500ml", "do-kho-gia-vi", "Chai", 48000, "/images/products/nuoc-mam.jpg", "Gia đình,Gia vị", "Nước mắm cá cơm nguyên chất 40 độ đạm"),
+            new("8934563111134", "Dầu ô liu nguyên chất 250ml", "do-kho-gia-vi", "Chai", 79000, "/images/products/dau-o-liu.jpg", "Eat Clean,Gia vị,Salad", "Dầu ô liu Extra Virgin ép lạnh"),
+            new("8934563111301", "Yến mạch cán dẹt Quaker 500g", "do-kho-gia-vi", "Hộp", 56000, "/images/products/yen-mach.jpg", "Eat Clean,Bữa sáng,Tinh bột tốt", "Yến mạch nguyên chất 100% giàu chất xơ hòa tan"),
+
+            // Đồ uống (5)
+            new("8934563111158", "Nước cam ép nguyên chất 1L", "do-uong", "Hộp", 45000, "/images/products/nuoc-cam-ep.jpg", "Gia đình có trẻ nhỏ,Bữa sáng,Vitamin C", "Nước cam ép 100% không thêm đường"),
+            new("8934563111318", "Cà phê rang xay Trung Nguyên 500g", "do-uong", "Gói", 98000, "/images/products/ca-phe-rang-xay.jpg", "Bữa sáng,Đồ uống,Tỉnh táo", "Cà phê rang xay đậm đà hương vị truyền thống"),
+            new("8934563111325", "Trà xanh không độ lốc 6 chai 455ml", "do-uong", "Lốc", 54000, "/images/products/tra-xanh.jpg", "Giải khát,Tiện lợi,Tiết kiệm", "Trà xanh chiết xuất từ lá trà tươi thanh mát"),
+            new("8934563111332", "Nước khoáng thiên nhiên LaVie 1.5L (Lốc 6)", "do-uong", "Lốc", 62000, "/images/products/nuoc-khoang.jpg", "Eat Clean,Gia đình,Giải khát", "Nước khoáng thiên nhiên bổ sung khoáng chất thiết yếu"),
+            new("8934563111349", "Nước dừa tươi đóng hộp 1L", "do-uong", "Hộp", 44000, "/images/products/nuoc-dua-tuoi.jpg", "Eat Clean,Giải khát,Tự nhiên", "Nước dừa tươi Bến Tre 100% không chất bảo quản"),
+
+            // Bánh kẹo & Ăn vặt (5)
+            new("8934563111141", "Bánh mì nguyên cám gối 400g", "banh-keo", "Gói", 32000, "/images/products/banh-mi-nguyen-cam.jpg", "Eat Clean,Bữa sáng,Nấu ăn nhanh", "Bánh mì sandwich nguyên cám giàu chất xơ"),
+            new("8934563111356", "Hạt hạnh nhân rang bơ túi 250g", "banh-keo", "Túi", 89000, "/images/products/hat-hanh-nhan.jpg", "Eat Clean,Ăn vặt lành mạnh,Protein", "Hạnh nhân Mỹ rang giòn thơm béo, giàu vitamin E"),
+            new("8934563111363", "Sô-cô-la đen nguyên chất 70% thanh 100g", "banh-keo", "Thanh", 49000, "/images/products/so-co-la-den.jpg", "Ăn vặt,Eat Clean,Năng lượng", "Sô-cô-la đen hàm lượng cacao 70% ít ngọt"),
+            new("8934563111370", "Bánh quy bơ Danisa hộp 200g", "banh-keo", "Hộp", 68000, "/images/products/banh-quy-bo.jpg", "Gia đình,Ăn vặt,Quà tặng", "Bánh quy bơ giòn thơm công thức truyền thống Đan Mạch"),
+            new("8934563111387", "Snack khoai tây vị tự nhiên gói 150g", "banh-keo", "Gói", 26000, "/images/products/snack-khoai-tay.jpg", "Ăn vặt,Tiện lợi,Tiết kiệm", "Khoai tây cắt lát mỏng chiên giòn vị muối nhẹ"),
+
+            // Thực phẩm đông lạnh (4)
+            new("8934563111394", "Há cảo tôm thịt Bibigo gói 300g", "thuc-pham-dong-lanh", "Gói", 58000, "/images/products/ha-cao-tom-thit.jpg", "Nấu ăn nhanh,Bữa sáng,Gia đình", "Há cảo nhân tôm thịt đậm vị, hấp hoặc chiên trong 5 phút"),
+            new("8934563111400", "Xúc xích xông khói Đức gói 500g", "thuc-pham-dong-lanh", "Gói", 82000, "/images/products/xuc-xich-xong-khoi.jpg", "Nấu ăn nhanh,Bữa sáng,Gia đình có trẻ nhỏ", "Xúc xích thịt heo xông khói gỗ sồi giòn dai"),
+            new("8934563111417", "Chả giò hải sản giòn rụm hộp 400g", "thuc-pham-dong-lanh", "Hộp", 65000, "/images/products/cha-gio-hai-san.jpg", "Gia đình,Nấu ăn nhanh,Tiện lợi", "Chả giò cuốn sẵn nhân tôm cua tiện chiên giòn"),
+            new("8934563111424", "Kem tươi vị Vani hộp 450ml", "thuc-pham-dong-lanh", "Hộp", 69000, "/images/products/kem-vani.jpg", "Ăn vặt,Gia đình có trẻ nhỏ,Giải nhiệt", "Kem sữa tươi vị vani tự nhiên mềm mịn"),
+
+            // Hóa mỹ phẩm & Gia dụng (3)
+            new("8934563111431", "Nước giặt OMO Matic cửa trước túi 3.6kg", "hoa-my-pham-gia-dung", "Túi", 189000, "/images/products/nuoc-giat.jpg", "Gia dụng,Gia đình,Tiết kiệm", "Nước giặt đậm đặc sạch vết bẩn cứng đầu, bền màu vải"),
+            new("8934563111448", "Nước rửa chén Sunlight Chanh 750g", "hoa-my-pham-gia-dung", "Chai", 35000, "/images/products/nuoc-rua-chen.jpg", "Gia dụng,Nhà bếp,Tiết kiệm", "Nước rửa chén tinh chất chanh tươi đánh bay dầu mỡ"),
+            new("8934563111455", "Giấy vệ sinh Pulppy lốc 10 cuộn", "hoa-my-pham-gia-dung", "Lốc", 74000, "/images/products/giay-ve-sinh.jpg", "Gia dụng,Gia đình,Thiết yếu", "Giấy vệ sinh 2 lớp mềm mịn 100% bột giấy nguyên sinh"),
+
+            // Chăm sóc cá nhân & Mẹ Bé (3)
+            new("8934563111462", "Dầu gội thảo dược suôn mượt 650ml", "cham-soc-ca-nhan", "Chai", 135000, "/images/products/dau-goi.jpg", "Chăm sóc cá nhân,Gia đình", "Dầu gội chiết xuất thảo mộc dưỡng tóc chắc khỏe"),
+            new("8934563111479", "Kem đánh răng Colgate Optic White 100g", "cham-soc-ca-nhan", "Tuýp", 46000, "/images/products/kem-danh-rang.jpg", "Chăm sóc cá nhân,Thiết yếu", "Kem đánh răng giúp răng trắng sáng và hơi thở thơm mát"),
+            new("8934563111486", "Khăn ướt em bé không mùi gói 80 tờ", "cham-soc-ca-nhan", "Gói", 39000, "/images/products/khan-uot-em-be.jpg", "Gia đình có trẻ nhỏ,Mẹ & Bé,Tiện lợi", "Khăn ướt tinh khiết không cồn, an toàn cho da nhạy cảm")
+        };
+
+        var existingProducts = await context.Products.ToDictionaryAsync(p => p.Barcode);
+        bool prodChanged = false;
+
+        foreach (var seed in productSeeds)
+        {
+            if (!existingCategories.TryGetValue(seed.CategorySlug, out var cat)) continue;
+
+            if (existingProducts.TryGetValue(seed.Barcode, out var existing))
+            {
+                if (string.IsNullOrWhiteSpace(existing.ImageUrl))
+                {
+                    existing.ImageUrl = seed.ImageUrl;
+                    prodChanged = true;
+                }
+            }
+            else
+            {
+                var prod = new Product
+                {
+                    Barcode = seed.Barcode,
+                    Name = seed.Name,
+                    CategoryId = cat.Id,
+                    Unit = seed.Unit,
+                    BasePrice = seed.BasePrice,
+                    ImageUrl = seed.ImageUrl,
+                    NutritionTags = seed.NutritionTags,
+                    Description = seed.Description,
+                    IsActive = true
+                };
+                context.Products.Add(prod);
+                existingProducts[seed.Barcode] = prod;
+                prodChanged = true;
+            }
+        }
+
+        if (prodChanged)
+        {
+            await context.SaveChangesAsync();
+            existingProducts = await context.Products.ToDictionaryAsync(p => p.Barcode);
+        }
+
+        var branches = await context.Branches.ToListAsync();
+        var existingBranchProducts = (await context.BranchProducts
+            .Select(bp => new { bp.BranchId, bp.ProductId })
+            .ToListAsync())
+            .Select(x => (x.BranchId, x.ProductId))
+            .ToHashSet();
+
+        var existingBatchesInfo = await context.InventoryBatches
+            .Select(b => new { b.BranchId, b.ProductId, b.BatchCode })
+            .ToListAsync();
+
+        var productsWithBatches = existingBatchesInfo
+            .Select(b => (b.BranchId, b.ProductId))
+            .ToHashSet();
+
+        var existingBatchCodes = existingBatchesInfo
+            .Select(b => (b.BranchId, b.ProductId, b.BatchCode))
+            .ToHashSet();
+
+        var now = DateTime.UtcNow;
+        var freshSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "rau-cu-qua", "thit-hai-san", "trai-cay-tuoi", "sua-trung", "banh-keo"
+        };
+
+        bool branchDataChanged = false;
+        foreach (var branch in branches)
+        {
+            for (int idx = 0; idx < productSeeds.Count; idx++)
+            {
+                var seed = productSeeds[idx];
+                if (!existingProducts.TryGetValue(seed.Barcode, out var prod)) continue;
+
+                if (!existingBranchProducts.Contains((branch.Id, prod.Id)))
+                {
+                    context.BranchProducts.Add(new BranchProduct
+                    {
+                        BranchId = branch.Id,
+                        ProductId = prod.Id,
+                        BranchPrice = null,
+                        IsAvailable = true
+                    });
+                    existingBranchProducts.Add((branch.Id, prod.Id));
+                    branchDataChanged = true;
+                }
+
+                if (!productsWithBatches.Contains((branch.Id, prod.Id)))
+                {
+                    var isFresh = freshSlugs.Contains(seed.CategorySlug);
+                    var isFrozen = string.Equals(seed.CategorySlug, "thuc-pham-dong-lanh", StringComparison.OrdinalIgnoreCase);
+
+                    var expiryA = isFresh
+                        ? now.AddDays(4 + (idx % 5))
+                        : isFrozen
+                            ? now.AddDays(45)
+                            : now.AddDays(60);
+                    var expiryB = isFresh
+                        ? now.AddDays(14 + (idx % 7))
+                        : isFrozen
+                            ? now.AddDays(120)
+                            : now.AddDays(180);
+
+                    var qtyA = isFresh ? 10 + (idx % 8) : isFrozen ? 16 : 18;
+                    var qtyB = isFresh ? 28 + (idx % 12) : isFrozen ? 30 : 35;
+
+                    var codeA = $"LOT-{branch.Code}-{prod.Id:D3}-A";
+                    if (existingBatchCodes.Contains((branch.Id, prod.Id, codeA)))
+                        codeA = $"LOT-{branch.Code}-{prod.Id:D3}-SA";
+
+                    var codeB = $"LOT-{branch.Code}-{prod.Id:D3}-B";
+                    if (existingBatchCodes.Contains((branch.Id, prod.Id, codeB)))
+                        codeB = $"LOT-{branch.Code}-{prod.Id:D3}-SB";
+
+                    context.InventoryBatches.Add(new InventoryBatch
+                    {
+                        BranchId = branch.Id,
+                        ProductId = prod.Id,
+                        BatchCode = codeA,
+                        ManufactureDate = now.AddDays(-3),
+                        ExpiryDate = expiryA,
+                        ImportPrice = Math.Round(prod.BasePrice * 0.72m, 0),
+                        QuantityImported = qtyA + 5,
+                        QuantityRemaining = qtyA
+                    });
+
+                    context.InventoryBatches.Add(new InventoryBatch
+                    {
+                        BranchId = branch.Id,
+                        ProductId = prod.Id,
+                        BatchCode = codeB,
+                        ManufactureDate = now.AddDays(-1),
+                        ExpiryDate = expiryB,
+                        ImportPrice = Math.Round(prod.BasePrice * 0.74m, 0),
+                        QuantityImported = qtyB + 5,
+                        QuantityRemaining = qtyB
+                    });
+
+                    productsWithBatches.Add((branch.Id, prod.Id));
+                    existingBatchCodes.Add((branch.Id, prod.Id, codeA));
+                    existingBatchCodes.Add((branch.Id, prod.Id, codeB));
+                    branchDataChanged = true;
+                }
+            }
+        }
+
+        if (branchDataChanged)
+            await context.SaveChangesAsync();
     }
 }

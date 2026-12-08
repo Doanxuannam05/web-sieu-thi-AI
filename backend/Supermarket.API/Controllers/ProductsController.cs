@@ -12,17 +12,19 @@ namespace Supermarket.API.Controllers;
 public class ProductsController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly IWebHostEnvironment _env;
 
-    public ProductsController(AppDbContext context)
+    public ProductsController(AppDbContext context, IWebHostEnvironment env)
     {
         _context = context;
+        _env = env;
     }
 
     [HttpGet("categories")]
     public async Task<ActionResult<List<CategoryDto>>> GetCategories()
     {
         var list = await _context.Categories.OrderBy(c => c.Name)
-            .Select(c => new CategoryDto(c.Id, c.Name, c.Slug, c.Description, c.Icon))
+            .Select(c => new CategoryDto(c.Id, c.Name, c.Slug, c.Description, c.Icon, c.Products.Count))
             .ToListAsync();
         return Ok(list);
     }
@@ -31,16 +33,56 @@ public class ProductsController : ControllerBase
     [HttpPost("categories")]
     public async Task<ActionResult<CategoryDto>> CreateCategory([FromBody] CreateCategoryRequest request)
     {
+        var name = request.Name.Trim();
+        var slug = request.Slug.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(slug))
+            return BadRequest(new { error = "Tên danh mục và slug không được để trống." });
+
+        if (await _context.Categories.AnyAsync(c => c.Slug == slug))
+            return BadRequest(new { error = $"Nhóm ngành hàng với slug '{slug}' đã tồn tại." });
+
         var cat = new Category
         {
-            Name = request.Name.Trim(),
-            Slug = request.Slug.Trim().ToLowerInvariant(),
+            Name = name,
+            Slug = slug,
             Description = request.Description,
             Icon = request.Icon
         };
         _context.Categories.Add(cat);
         await _context.SaveChangesAsync();
-        return Ok(new CategoryDto(cat.Id, cat.Name, cat.Slug, cat.Description, cat.Icon));
+        return Ok(new CategoryDto(cat.Id, cat.Name, cat.Slug, cat.Description, cat.Icon, 0));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpDelete("categories/{id:int}")]
+    public async Task<ActionResult> DeleteCategory(int id)
+    {
+        var category = await _context.Categories.FirstOrDefaultAsync(c => c.Id == id)
+            ?? throw new KeyNotFoundException("Không tìm thấy nhóm ngành hàng.");
+
+        var productCount = await _context.Products.CountAsync(p => p.CategoryId == id);
+        if (productCount > 0)
+        {
+            return BadRequest(new
+            {
+                error = $"Không thể xóa nhóm ngành hàng '{category.Name}' vì đang có {productCount} sản phẩm thuộc danh mục này. Vui lòng chuyển các sản phẩm sang nhóm ngành khác trước."
+            });
+        }
+
+        _context.Categories.Remove(category);
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            return BadRequest(new
+            {
+                error = $"Không thể xóa nhóm ngành hàng '{category.Name}' vì đang được dữ liệu khác tham chiếu."
+            });
+        }
+
+        return Ok(new { message = $"Đã xóa nhóm ngành hàng '{category.Name}' thành công." });
     }
 
     [HttpGet]
@@ -71,6 +113,7 @@ public class ProductsController : ControllerBase
         if (await _context.Products.AnyAsync(p => p.Barcode == barcode))
             return BadRequest(new { error = $"Mã vạch '{barcode}' đã tồn tại trong danh mục gốc." });
 
+        var imageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
         var product = new Product
         {
             Barcode = barcode,
@@ -78,7 +121,7 @@ public class ProductsController : ControllerBase
             CategoryId = request.CategoryId,
             Unit = request.Unit.Trim(),
             BasePrice = request.BasePrice,
-            ImageUrl = request.ImageUrl,
+            ImageUrl = imageUrl,
             Description = request.Description,
             NutritionTags = request.NutritionTags,
             IsActive = true
@@ -104,7 +147,7 @@ public class ProductsController : ControllerBase
         product.CategoryId = request.CategoryId;
         product.Unit = request.Unit.Trim();
         product.BasePrice = request.BasePrice;
-        product.ImageUrl = request.ImageUrl;
+        product.ImageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
         product.Description = request.Description;
         product.NutritionTags = request.NutritionTags;
         product.IsActive = request.IsActive;
@@ -116,6 +159,38 @@ public class ProductsController : ControllerBase
             product.Id, product.Barcode, product.Name, product.CategoryId, product.Category.Name,
             product.Unit, product.BasePrice, product.ImageUrl, product.Description, product.NutritionTags, product.IsActive
         ));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("upload-image")]
+    [RequestSizeLimit(5_242_880)]
+    public async Task<ActionResult> UploadProductImage(IFormFile file)
+    {
+        if (file == null || file.Length == 0)
+            return BadRequest(new { error = "Vui lòng chọn tệp ảnh hợp lệ." });
+
+        if (file.Length > 5_242_880)
+            return BadRequest(new { error = "Dung lượng ảnh tối đa là 5 MB." });
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var allowed = new[] { ".jpg", ".jpeg", ".png", ".webp", ".gif" };
+        if (!allowed.Contains(ext))
+            return BadRequest(new { error = "Chỉ hỗ trợ định dạng JPG, PNG, WEBP hoặc GIF." });
+
+        var webRoot = string.IsNullOrWhiteSpace(_env.WebRootPath)
+            ? Path.Combine(_env.ContentRootPath, "wwwroot")
+            : _env.WebRootPath;
+        var uploadDir = Path.Combine(webRoot, "uploads", "products");
+        Directory.CreateDirectory(uploadDir);
+
+        var fileName = $"{Guid.NewGuid():N}{ext}";
+        var fullPath = Path.Combine(uploadDir, fileName);
+        await using (var stream = System.IO.File.Create(fullPath))
+        {
+            await file.CopyToAsync(stream);
+        }
+
+        return Ok(new { imageUrl = $"/uploads/products/{fileName}" });
     }
 
     /// <summary>

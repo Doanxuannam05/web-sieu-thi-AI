@@ -52,11 +52,14 @@ services:
       AiService__BaseUrl: "http://ai-service:8000"
     ports:
       - "5000:8080"
+    volumes:
+      - uploads_data:/app/wwwroot/uploads
     networks:
       - supermarket-net
 
 volumes:
   sqlserver_data:
+  uploads_data:
 
 networks:
   supermarket-net:

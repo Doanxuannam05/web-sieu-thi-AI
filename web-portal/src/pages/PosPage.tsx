@@ -4,6 +4,7 @@ import { api, formatVnd } from '../services/api';
 import { createRealtimeConnection } from '../services/realtime';
 import { UserProfile } from '../store/authStore';
 import { VietQrPaymentCard } from '../components/VietQrPaymentCard';
+import { ProductImage } from '../components/ProductImage';
 
 interface Branch {
   id: number;
@@ -15,8 +16,11 @@ interface ProductStock {
   productId: number;
   barcode: string;
   name: string;
+  categoryId: number;
+  categoryName?: string;
   unit: string;
   effectivePrice: number;
+  imageUrl?: string | null;
   totalStock: number;
   hasNearExpiryBatch: boolean;
 }
@@ -36,6 +40,8 @@ const normalizeText = (str: string) =>
 
 export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [categories, setCategories] = useState<Array<{ id: number; name: string }>>([]);
+  const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number>(user.branchId || 1);
   const [products, setProducts] = useState<ProductStock[]>([]);
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -49,9 +55,10 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    api.get('/branches').then((res) => {
-      setBranches(res.data);
-      if (!user.branchId && res.data.length > 0) setBranchId(res.data[0].id);
+    Promise.all([api.get('/branches'), api.get('/products/categories')]).then(([bRes, cRes]) => {
+      setBranches(bRes.data);
+      setCategories(cRes.data);
+      if (!user.branchId && bRes.data.length > 0) setBranchId(bRes.data[0].id);
     });
   }, [user.branchId]);
 
@@ -101,13 +108,14 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   const trimmedQuery = barcodeInput.trim();
-  const filteredProducts = !trimmedQuery
-    ? products
-    : products.filter((p) => {
-        const qLower = trimmedQuery.toLowerCase();
-        const qNorm = normalizeText(trimmedQuery);
-        return p.barcode.toLowerCase().includes(qLower) || normalizeText(p.name).includes(qNorm);
-      });
+  const filteredProducts = products.filter((p) => {
+    const matchesCat = selectedCategory === null || p.categoryId === selectedCategory;
+    if (!matchesCat) return false;
+    if (!trimmedQuery) return true;
+    const qLower = trimmedQuery.toLowerCase();
+    const qNorm = normalizeText(trimmedQuery);
+    return p.barcode.toLowerCase().includes(qLower) || normalizeText(p.name).includes(qNorm);
+  });
 
   const handleBarcodeScan = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,13 +232,44 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
           )}
         </div>
 
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedCategory(null)}
+            className={`px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+              selectedCategory === null
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white border border-slate-200 text-slate-600 hover:border-emerald-500'
+            }`}
+          >
+            Tất cả
+          </button>
+          {categories.map((c) => (
+            <button
+              type="button"
+              key={c.id}
+              onClick={() => setSelectedCategory(c.id)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+                selectedCategory === c.id
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:border-emerald-500'
+              }`}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {filteredProducts.length === 0 ? (
             <div className="col-span-full bg-white p-8 rounded-xl border border-slate-200 text-center text-sm text-slate-400 space-y-2">
-              <p>Không tìm thấy sản phẩm khớp với "{trimmedQuery}".</p>
+              <p>Không tìm thấy sản phẩm khớp với bộ lọc hiện tại.</p>
               <button
                 type="button"
-                onClick={() => setBarcodeInput('')}
+                onClick={() => {
+                  setBarcodeInput('');
+                  setSelectedCategory(null);
+                }}
                 className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
               >
                 Xóa bộ lọc để xem toàn bộ sản phẩm
@@ -242,20 +281,26 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
                 key={p.productId}
                 onClick={() => addToCart(p)}
                 disabled={p.totalStock <= 0}
-                className="bg-white p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:shadow-md text-left transition flex flex-col justify-between disabled:opacity-40 cursor-pointer"
+                className="bg-white p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:shadow-md text-left transition flex flex-col justify-between disabled:opacity-40 cursor-pointer"
               >
                 <div>
-                  <div className="flex items-center justify-between gap-1 mb-1">
-                    <span className="text-[10px] font-mono text-slate-400">{p.barcode}</span>
+                  <div className="relative h-24 w-full rounded-lg overflow-hidden mb-2 bg-slate-100">
+                    <ProductImage
+                      src={p.imageUrl}
+                      alt={p.name}
+                      categoryName={p.categoryName}
+                      iconClassName="w-6 h-6"
+                    />
                     {p.hasNearExpiryBatch && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                      <span className="absolute top-1.5 right-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100/95 text-amber-800 font-semibold">
                         Cận date
                       </span>
                     )}
                   </div>
-                  <p className="text-sm font-semibold text-slate-800 line-clamp-2">{p.name}</p>
+                  <span className="text-[10px] font-mono text-slate-400">{p.barcode}</span>
+                  <p className="text-sm font-semibold text-slate-800 line-clamp-2 mt-0.5">{p.name}</p>
                 </div>
-                <div className="mt-3 flex items-end justify-between">
+                <div className="mt-2.5 flex items-end justify-between">
                   <span className="text-emerald-700 font-bold text-sm">{formatVnd(p.effectivePrice)}</span>
                   <span className="text-xs text-slate-500">Tồn: {p.totalStock}</span>
                 </div>

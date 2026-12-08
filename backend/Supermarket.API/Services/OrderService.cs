@@ -169,6 +169,17 @@ public class OrderService : IOrderService
                     if (voucher.UsedCount >= voucher.UsageLimit)
                         throw new InvalidOperationException("Mã giảm giá đã hết lượt sử dụng.");
 
+                    if (customerUserId.HasValue || !string.IsNullOrWhiteSpace(customerPhone))
+                    {
+                        bool alreadyUsed = await _context.Orders.AnyAsync(o =>
+                            o.VoucherId == voucher.Id
+                            && o.Status != OrderStatus.Cancelled
+                            && ((customerUserId.HasValue && o.CustomerUserId == customerUserId.Value)
+                                || (!string.IsNullOrWhiteSpace(customerPhone) && o.CustomerPhone == customerPhone)));
+                        if (alreadyUsed)
+                            throw new InvalidOperationException($"Tài khoản của bạn đã sử dụng mã giảm giá '{code}' trước đó.");
+                    }
+
                     if (subTotal < voucher.MinOrderAmount)
                         throw new InvalidOperationException($"Đơn hàng cần tối thiểu {voucher.MinOrderAmount:N0}đ để áp dụng mã này.");
 

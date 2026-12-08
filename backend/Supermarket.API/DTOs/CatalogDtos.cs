@@ -29,7 +29,7 @@ public record UpdateBranchRequest(
     bool IsActive
 );
 
-public record CategoryDto(int Id, string Name, string Slug, string? Description, string? Icon);
+public record CategoryDto(int Id, string Name, string Slug, string? Description, string? Icon, int ProductCount = 0);
 public record CreateCategoryRequest(string Name, string Slug, string? Description, string? Icon);
 
 public record ProductDto(
