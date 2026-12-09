@@ -91,8 +91,8 @@ public class ProductsController : ControllerBase
         var query = _context.Products.Include(p => p.Category).AsQueryable();
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var s = search.Trim();
-            query = query.Where(p => p.Name.Contains(s) || p.Barcode.Contains(s));
+            var s = search.Trim().ToLower();
+            query = query.Where(p => p.Name.ToLower().Contains(s) || p.Barcode.ToLower().Contains(s));
         }
         if (categoryId.HasValue)
             query = query.Where(p => p.CategoryId == categoryId.Value);
@@ -208,8 +208,8 @@ public class ProductsController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var s = search.Trim();
-            productsQuery = productsQuery.Where(p => p.Name.Contains(s) || p.Barcode.Contains(s));
+            var s = search.Trim().ToLower();
+            productsQuery = productsQuery.Where(p => p.Name.ToLower().Contains(s) || p.Barcode.ToLower().Contains(s));
         }
         if (categoryId.HasValue)
             productsQuery = productsQuery.Where(p => p.CategoryId == categoryId.Value);

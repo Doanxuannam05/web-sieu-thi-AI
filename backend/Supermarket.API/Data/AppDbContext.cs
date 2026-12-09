@@ -37,10 +37,13 @@ public class AppDbContext : DbContext
             .HasIndex(u => u.PhoneNumber)
             .IsUnique();
 
-        modelBuilder.Entity<User>()
+        var usernameIndex = modelBuilder.Entity<User>()
             .HasIndex(u => u.Username)
-            .IsUnique()
-            .HasFilter("[Username] IS NOT NULL");
+            .IsUnique();
+        if (Database.IsNpgsql())
+            usernameIndex.HasFilter("\"Username\" IS NOT NULL");
+        else
+            usernameIndex.HasFilter("[Username] IS NOT NULL");
 
         modelBuilder.Entity<User>()
             .HasOne(u => u.Branch)
@@ -86,9 +89,21 @@ public class AppDbContext : DbContext
             .HasIndex(ib => new { ib.BranchId, ib.ProductId, ib.BatchCode })
             .IsUnique();
 
-        modelBuilder.Entity<InventoryBatch>()
-            .Property(ib => ib.RowVersion)
-            .IsRowVersion();
+        if (Database.IsNpgsql())
+        {
+            modelBuilder.Entity<InventoryBatch>().Ignore(ib => ib.RowVersion);
+            modelBuilder.Entity<InventoryBatch>()
+                .Property<uint>("xmin")
+                .HasColumnType("xid")
+                .ValueGeneratedOnAddOrUpdate()
+                .IsConcurrencyToken();
+        }
+        else
+        {
+            modelBuilder.Entity<InventoryBatch>()
+                .Property(ib => ib.RowVersion)
+                .IsRowVersion();
+        }
 
         modelBuilder.Entity<InventoryBatch>()
             .HasOne(ib => ib.Branch)

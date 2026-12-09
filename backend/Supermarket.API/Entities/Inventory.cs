@@ -28,7 +28,6 @@ public class InventoryBatch
     /// <summary>
     /// Optimistic Concurrency Token to prevent negative stock under concurrent POS/Online transactions
     /// </summary>
-    [Timestamp]
     public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

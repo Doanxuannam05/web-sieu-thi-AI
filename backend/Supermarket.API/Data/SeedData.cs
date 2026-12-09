@@ -369,6 +369,8 @@ public static class SeedData
 
     private static async Task EnsureSchemaUpToDateAsync(AppDbContext context)
     {
+        if (!context.Database.IsSqlServer()) return;
+
         await context.Database.ExecuteSqlRawAsync(@"
             IF COL_LENGTH('Users', 'Username') IS NULL
             BEGIN

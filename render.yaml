@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: supermarket-ai-service
+    runtime: docker
+    rootDir: ai-service
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+
+  - type: web
+    name: supermarket-backend-api
+    runtime: docker
+    rootDir: backend/Supermarket.API
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: DATABASE_URL
+        sync: false
+      - key: Jwt__SecretKey
+        generateValue: true
+      - key: Jwt__Issuer
+        value: SupermarketAPI
+      - key: Jwt__Audience
+        value: SupermarketClients
+      - key: AiService__BaseUrl
+        fromService:
+          type: web
+          name: supermarket-ai-service
+          property: host

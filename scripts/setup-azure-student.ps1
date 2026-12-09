@@ -10,6 +10,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+foreach ($azDir in @(
+    "C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin",
+    "C:\Program Files (x86)\Microsoft SDKs\Azure\CLI2\wbin"
+)) {
+    if ((Test-Path $azDir) -and ($env:Path -notlike "*$azDir*")) {
+        $env:Path = "$azDir;$env:Path"
+    }
+}
+
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     throw "Chua cai Azure CLI (az). Cai dat tai: https://learn.microsoft.com/cli/azure/install-azure-cli"
 }

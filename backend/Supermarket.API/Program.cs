@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using Npgsql;
 using Supermarket.API.Data;
 using Supermarket.API.DTOs;
 using Supermarket.API.Hubs;
@@ -12,18 +13,90 @@ using Supermarket.API.Middlewares;
 using Supermarket.API.Repositories;
 using Supermarket.API.Services;
 
+AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Database (EF Core 10 + SQL Server 2022)
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Server=localhost,1433;Database=SupermarketO2ODb;User Id=sa;Password=YourStrong@Passw0rd2026;TrustServerCertificate=True;MultipleActiveResultSets=true";
+var renderPort = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(renderPort) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{renderPort}");
+}
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(connectionString, sqlOptions =>
-        sqlOptions.EnableRetryOnFailure(
-            maxRetryCount: 5,
-            maxRetryDelay: TimeSpan.FromSeconds(10),
-            errorNumbersToAdd: null)));
+static string BuildPostgresConnectionString(string raw)
+{
+    var trimmed = raw.Trim();
+    if (!trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+        && !trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+    {
+        return trimmed;
+    }
+
+    var uri = new Uri(trimmed);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var csb = new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.Port > 0 ? uri.Port : 5432,
+        Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
+        Username = userInfo.Length > 0 ? Uri.UnescapeDataString(userInfo[0]) : string.Empty,
+        Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty,
+        SslMode = SslMode.Require
+    };
+
+    if (!string.IsNullOrWhiteSpace(uri.Query))
+    {
+        var pairs = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var pair in pairs)
+        {
+            var kv = pair.Split('=', 2);
+            if (kv.Length != 2) continue;
+            var k = Uri.UnescapeDataString(kv[0]).Trim().ToLowerInvariant();
+            var v = Uri.UnescapeDataString(kv[1]).Trim();
+            if (k == "sslmode" && Enum.TryParse<SslMode>(v, true, out var parsedSsl))
+            {
+                csb.SslMode = parsedSsl;
+            }
+        }
+    }
+
+    return csb.ConnectionString;
+}
+
+// 1. Database (EF Core 10 + PostgreSQL (Neon/Render) or SQL Server 2022)
+var rawConnectionString = Environment.GetEnvironmentVariable("DATABASE_URL");
+if (string.IsNullOrWhiteSpace(rawConnectionString))
+{
+    rawConnectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+}
+if (string.IsNullOrWhiteSpace(rawConnectionString))
+{
+    rawConnectionString = "Server=localhost,1433;Database=SupermarketO2ODb;User Id=sa;Password=YourStrong@Passw0rd2026;TrustServerCertificate=True;MultipleActiveResultSets=true";
+}
+
+var isPostgres = rawConnectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+    || rawConnectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase)
+    || rawConnectionString.Contains("Host=", StringComparison.OrdinalIgnoreCase);
+
+if (isPostgres)
+{
+    var pgConnectionString = BuildPostgresConnectionString(rawConnectionString);
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseNpgsql(pgConnectionString, npgsqlOptions =>
+            npgsqlOptions.EnableRetryOnFailure(
+                maxRetryCount: 5,
+                maxRetryDelay: TimeSpan.FromSeconds(10),
+                errorCodesToAdd: null)));
+}
+else
+{
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseSqlServer(rawConnectionString, sqlOptions =>
+            sqlOptions.EnableRetryOnFailure(
+                maxRetryCount: 5,
+                maxRetryDelay: TimeSpan.FromSeconds(10),
+                errorNumbersToAdd: null)));
+}
 
 // 2. Repositories, UnitOfWork & Services
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -33,10 +106,17 @@ builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddValidatorsFromAssemblyContaining<RegisterRequestValidator>();
 
-var aiBaseUrl = builder.Configuration["AiService:BaseUrl"] ?? "http://localhost:8000";
+var rawAiBaseUrl = (builder.Configuration["AiService:BaseUrl"] ?? "http://localhost:8000").Trim();
+if (!rawAiBaseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+    && !rawAiBaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+{
+    rawAiBaseUrl = rawAiBaseUrl.Contains(".onrender.com", StringComparison.OrdinalIgnoreCase)
+        ? $"https://{rawAiBaseUrl}"
+        : $"http://{rawAiBaseUrl}";
+}
 builder.Services.AddHttpClient<IAiIntegrationService, AiIntegrationService>(client =>
 {
-    client.BaseAddress = new Uri(aiBaseUrl);
+    client.BaseAddress = new Uri(rawAiBaseUrl);
     client.Timeout = TimeSpan.FromSeconds(60);
 });
 
