@@ -105,9 +105,13 @@ def run_shopping_agent(
 
             candidates.append((score, p))
 
-        # If strict query matched nothing, return top in-stock items sorted by price/near-expiry
+        # If strict query matched nothing, return top in-stock items respecting max_price
         if not candidates and not near_expiry_only:
-            candidates = [(1.0 if p.get("is_near_expiry") else 0.5, p) for p in in_stock]
+            candidates = [
+                (1.0 if p.get("is_near_expiry") else 0.5, p)
+                for p in in_stock
+                if not (max_price and max_price > 0 and float(p.get("price") or 0) > max_price)
+            ]
 
         candidates.sort(key=lambda x: (-x[0], float(x[1].get("price") or 0)))
         matched = [
@@ -121,7 +125,7 @@ def run_shopping_agent(
                 "tags": p.get("tags", ""),
                 "isNearExpiry": bool(p.get("is_near_expiry", False)),
             }
-            for _, p in candidates[:10]
+            for _, p in candidates[:15]
         ]
         summary = f"Tìm thấy {len(matched)} sản phẩm còn hàng tại {branch_name}"
         if near_expiry_only:
@@ -436,7 +440,7 @@ def run_shopping_agent(
     loyalty_res, loyalty_sum, loyalty_cnt = tool_check_customer_loyalty()
     traces.append({"tool": "check_customer_loyalty", "summary": loyalty_sum, "resultCount": loyalty_cnt})
 
-    # Select balanced basket within budget
+    # Select balanced basket strictly within budget
     selected_items: List[Dict] = []
     running_total = 0.0
     used_ids = set(current_cart_product_ids or [])
@@ -448,10 +452,16 @@ def run_shopping_agent(
         if pid in used_ids and len(inv_items) > 4:
             continue
         p_price = float(item["price"])
-        if running_total + p_price <= budget or not selected_items:
+        if running_total + p_price <= budget:
             selected_items.append({"productId": pid, "quantity": 1})
             running_total += p_price
             used_ids.add(pid)
+
+    if not selected_items and inv_items:
+        cheapest = min(inv_items, key=lambda x: float(x["price"]))
+        selected_items.append({"productId": cheapest["productId"], "quantity": 1})
+        running_total = float(cheapest["price"])
+        used_ids.add(cheapest["productId"])
 
     # Step 3: Apriori complements if room remains in budget
     if selected_items and running_total < budget * 0.85:

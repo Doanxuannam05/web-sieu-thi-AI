@@ -35,7 +35,4 @@ services:
       - key: Jwt__Audience
         value: SupermarketClients
       - key: AiService__BaseUrl
-        fromService:
-          type: web
-          name: supermarket-ai-service
-          property: host
+        value: https://supermarket-ai-service.onrender.com

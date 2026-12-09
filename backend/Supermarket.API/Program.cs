@@ -102,14 +102,19 @@ var rawAiBaseUrl = (builder.Configuration["AiService:BaseUrl"] ?? "http://localh
 if (!rawAiBaseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
     && !rawAiBaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
 {
-    rawAiBaseUrl = rawAiBaseUrl.Contains(".onrender.com", StringComparison.OrdinalIgnoreCase)
-        ? $"https://{rawAiBaseUrl}"
-        : $"http://{rawAiBaseUrl}";
+    if (rawAiBaseUrl.Contains(".onrender.com", StringComparison.OrdinalIgnoreCase))
+        rawAiBaseUrl = $"https://{rawAiBaseUrl}";
+    else if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RENDER"))
+             && !rawAiBaseUrl.Contains('.')
+             && !rawAiBaseUrl.Contains(':'))
+        rawAiBaseUrl = $"https://{rawAiBaseUrl}.onrender.com";
+    else
+        rawAiBaseUrl = $"http://{rawAiBaseUrl}";
 }
 builder.Services.AddHttpClient<IAiIntegrationService, AiIntegrationService>(client =>
 {
     client.BaseAddress = new Uri(rawAiBaseUrl);
-    client.Timeout = TimeSpan.FromSeconds(60);
+    client.Timeout = TimeSpan.FromSeconds(90);
 });
 
 // 3. JWT Authentication with SecurityStamp live validation

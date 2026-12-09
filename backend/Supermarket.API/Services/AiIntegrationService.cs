@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Supermarket.API.Data;
@@ -300,27 +303,140 @@ public class AiIntegrationService : IAiIntegrationService
             _logger.LogWarning(ex, "AI Service unreachable for /agents/shopping, using local fallback.");
         }
 
-        // Local deterministic fallback grounded in live branch stock
-        var picked = inStockProducts.Take(3).ToList();
+        // Local deterministic fallback grounded in live branch stock & user budget
+        var lastUserMsg = request.Messages
+            .LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))
+            ?.Content ?? string.Empty;
+        var budget = TryExtractBudgetVnd(lastUserMsg);
+        var normalizedQuery = RemoveVietnameseDiacritics(lastUserMsg);
+        bool nearExpiryOnly = normalizedQuery.Contains("can date", StringComparison.Ordinal)
+                              || normalizedQuery.Contains("xa kho", StringComparison.Ordinal)
+                              || normalizedQuery.Contains("het han", StringComparison.Ordinal);
+
+        var candidates = inStockProducts.AsEnumerable();
+        if (nearExpiryOnly)
+            candidates = candidates.Where(p => p.HasNearExpiryBatch);
+
+        var tokens = normalizedQuery
+            .Split(new[] { ' ', ',', ';', '.', '/', '?' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length >= 2)
+            .ToArray();
+
+        var ordered = candidates
+            .Select(p =>
+            {
+                var hay = RemoveVietnameseDiacritics($"{p.Name} {p.CategoryName} {p.NutritionTags}");
+                int hits = tokens.Count(tok => hay.Contains(tok, StringComparison.Ordinal));
+                return new { Product = p, Hits = hits };
+            })
+            .Where(x => !budget.HasValue || x.Product.EffectivePrice <= budget.Value)
+            .OrderByDescending(x => x.Hits)
+            .ThenByDescending(x => x.Product.HasNearExpiryBatch)
+            .ThenBy(x => x.Product.EffectivePrice)
+            .Select(x => x.Product)
+            .ToList();
+
+        if (ordered.Count == 0)
+        {
+            ordered = inStockProducts
+                .OrderBy(p => p.EffectivePrice)
+                .Take(3)
+                .ToList();
+        }
+
+        var picked = new List<BranchProductStockDto>();
+        decimal running = 0m;
+        foreach (var p in ordered)
+        {
+            if (picked.Count >= 4) break;
+            if (!budget.HasValue || running + p.EffectivePrice <= budget.Value || picked.Count == 0)
+            {
+                picked.Add(p);
+                running += p.EffectivePrice;
+            }
+        }
+
         var ingredients = picked.Select(p => new AiMealIngredientDto(
             p.ProductId, p.Name, 1, p.Unit, p.EffectivePrice, p.EffectivePrice, p.TotalStock
         )).ToList();
         decimal estTotal = ingredients.Sum(i => i.LineTotal);
-        var bestVoucher = activeVouchers.FirstOrDefault(v => v.MinOrderAmount <= estTotal);
+        var pickedIds = ingredients.Select(i => i.ProductId).ToHashSet();
+
+        Voucher? bestVoucher = null;
+        decimal bestVoucherDiscount = 0m;
+        foreach (var v in activeVouchers)
+        {
+            if (estTotal < v.MinOrderAmount) continue;
+            if (v.TargetProductId.HasValue && !pickedIds.Contains(v.TargetProductId.Value)) continue;
+            decimal d = v.DiscountType == DiscountType.Percentage
+                ? Math.Round(estTotal * v.DiscountValue / 100m, 0)
+                : v.DiscountValue;
+            if (v.MaxDiscountAmount.HasValue && d > v.MaxDiscountAmount.Value)
+                d = v.MaxDiscountAmount.Value;
+            d = Math.Min(d, estTotal);
+            if (d > bestVoucherDiscount)
+            {
+                bestVoucherDiscount = d;
+                bestVoucher = v;
+            }
+        }
+
+        string replyText = ingredients.Count > 0
+            ? $"Tại {branchName}, gợi ý cho bạn {ingredients.Count} sản phẩm phù hợp"
+              + (budget.HasValue ? $" trong ngân sách {budget.Value:N0}đ" : "")
+              + (bestVoucher != null ? $" kèm mã {bestVoucher.Code} (giảm {bestVoucherDiscount:N0}đ)." : ".")
+            : $"Hiện chưa có sản phẩm phù hợp mức ngân sách tại {branchName}.";
 
         return new ShoppingAgentResponse(
-            $"Tại {branchName}, gợi ý cho bạn {ingredients.Count} sản phẩm đang có sẵn"
-            + (bestVoucher != null ? $" cùng mã ưu đãi {bestVoucher.Code}." : "."),
+            replyText,
             "local-shopping-fallback",
             new List<AgentToolTraceDto>
             {
-                new("search_branch_inventory", $"Quét {inStockProducts.Count} sản phẩm tại {branchName}", inStockProducts.Count),
+                new("search_branch_inventory", $"Quét {inStockProducts.Count} sản phẩm tại {branchName}", ordered.Count),
                 new("find_best_vouchers", $"Kiểm tra {activeVouchers.Count} mã giảm giá", activeVouchers.Count)
             },
             ingredients.Count > 0
-                ? new ShoppingCartProposalDto(ingredients, bestVoucher?.Code, bestVoucher?.Name, estTotal, 0m, 0, $"Combo gợi ý tại {branchName}")
+                ? new ShoppingCartProposalDto(
+                    ingredients,
+                    bestVoucher?.Code,
+                    bestVoucher?.Name,
+                    estTotal,
+                    bestVoucherDiscount,
+                    0,
+                    budget.HasValue ? $"Combo theo ngân sách {budget.Value:N0}đ tại {branchName}" : $"Combo gợi ý tại {branchName}")
                 : null
         );
+    }
+
+    private static string RemoveVietnameseDiacritics(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var replaced = text.Replace('đ', 'd').Replace('Đ', 'D').Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(replaced.Length);
+        foreach (var ch in replaced)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+                sb.Append(char.ToLowerInvariant(ch));
+        }
+        return sb.ToString();
+    }
+
+    private static decimal? TryExtractBudgetVnd(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var norm = RemoveVietnameseDiacritics(text);
+        var match = Regex.Match(norm, @"(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|vnd)\b");
+        if (match.Success && decimal.TryParse(match.Groups[1].Value.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out var val))
+        {
+            var unit = match.Groups[2].Value;
+            if (unit is "k" or "nghin" or "ngan") return val * 1000m;
+            if (unit is "tr" or "trieu") return val * 1_000_000m;
+            return val < 1000m ? val * 1000m : val;
+        }
+        var plain = Regex.Match(norm, @"\b(\d{5,7})\b");
+        if (plain.Success && decimal.TryParse(plain.Groups[1].Value, out var raw))
+            return raw;
+        return null;
     }
 
     public async Task<FefoOpsAgentResponse> RunFefoOpsAgentAsync(int? branchId, int nearExpiryDays)

@@ -1,17 +1,27 @@
 import json
+import logging
 import os
 from typing import Callable, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def get_gemini_config() -> Tuple[str, str]:
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
-    model_name = (os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen").strip()
+    model_name = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    if model_name == "gemini-4-hydrogen":
+        model_name = "gemini-2.5-flash"
     return api_key, model_name
 
 
 def has_valid_gemini_key() -> bool:
     api_key, _ = get_gemini_config()
-    return bool(api_key and api_key != "your_gemini_api_key_here")
+    if not api_key:
+        return False
+    lower = api_key.lower()
+    if lower in ("your_gemini_api_key_here", "placeholder", "none", "null"):
+        return False
+    return True
 
 
 def run_gemini_tool_loop(
@@ -22,37 +32,61 @@ def run_gemini_tool_loop(
     max_rounds: int = 4,
 ) -> Tuple[Optional[str], str, List[Dict]]:
     """
-    Runs a multi-turn function-calling loop with Google Gemini Interactions API (google-genai >= 3.2.0).
+    Runs a multi-turn function-calling loop with Google Gemini SDK (google-genai).
     Returns (output_text, model_used, tool_traces). On missing key or API error, returns (None, fallback_tag, tool_traces).
     """
     api_key, model_name = get_gemini_config()
     tool_traces: List[Dict] = []
 
-    if not api_key or api_key == "your_gemini_api_key_here":
+    if not has_valid_gemini_key():
         return None, "deterministic-agent-fallback", tool_traces
 
     try:
         from google import genai
+        from google.genai import types
 
         client = genai.Client(api_key=api_key)
-        interaction = client.interactions.create(
-            model=model_name,
+
+        declarations = [
+            types.FunctionDeclaration(
+                name=s["name"],
+                description=s.get("description", ""),
+                parameters_json_schema=s.get("parameters"),
+            )
+            for s in tool_schemas
+        ]
+        config = types.GenerateContentConfig(
             system_instruction=system_instruction,
-            tools=tool_schemas,
-            input=user_input,
+            tools=[types.Tool(function_declarations=declarations)],
+            temperature=0.3,
         )
 
-        for _ in range(max_rounds):
-            steps = getattr(interaction, "steps", None) or []
-            function_calls = [s for s in steps if getattr(s, "type", None) == "function_call"]
-            if not function_calls:
-                break
+        contents: List[types.Content] = [
+            types.Content(role="user", parts=[types.Part.from_text(text=user_input)])
+        ]
 
-            function_results = []
+        for _ in range(max_rounds):
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+
+            function_calls = getattr(response, "function_calls", None) or []
+            if not function_calls:
+                output_text = (getattr(response, "text", None) or "").strip()
+                if output_text:
+                    return output_text, model_name, tool_traces
+                return None, "deterministic-agent-fallback", tool_traces
+
+            candidates = getattr(response, "candidates", None) or []
+            if candidates and getattr(candidates[0], "content", None):
+                contents.append(candidates[0].content)
+
+            response_parts = []
             for call in function_calls:
                 name = getattr(call, "name", "")
-                args = getattr(call, "arguments", None) or {}
-                call_id = getattr(call, "id", "")
+                args = dict(getattr(call, "args", None) or {})
 
                 handler = tool_handlers.get(name)
                 if handler is None:
@@ -74,31 +108,25 @@ def run_gemini_tool_loop(
                         "resultCount": result_count,
                     }
                 )
-                function_results.append(
-                    {
-                        "type": "function_result",
-                        "call_id": call_id,
-                        "name": name,
-                        "result": [
-                            {
-                                "type": "text",
-                                "text": json.dumps(result_obj, ensure_ascii=False),
-                            }
-                        ],
-                    }
+                response_parts.append(
+                    types.Part.from_function_response(
+                        name=name,
+                        response={"result": result_obj},
+                    )
                 )
 
-            interaction = client.interactions.create(
-                model=model_name,
-                previous_interaction_id=interaction.id,
-                system_instruction=system_instruction,
-                tools=tool_schemas,
-                input=function_results,
-            )
+            contents.append(types.Content(role="user", parts=response_parts))
 
-        output_text = (getattr(interaction, "output_text", None) or "").strip()
+        # Final synthesis turn without further tool calls
+        final_resp = client.models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=types.GenerateContentConfig(system_instruction=system_instruction, temperature=0.3),
+        )
+        output_text = (getattr(final_resp, "text", None) or "").strip()
         if not output_text:
             return None, "deterministic-agent-fallback", tool_traces
         return output_text, model_name, tool_traces
-    except Exception:
+    except Exception as ex:
+        logger.warning("Gemini tool loop failed (%s): %s", model_name, ex)
         return None, "deterministic-agent-fallback", tool_traces

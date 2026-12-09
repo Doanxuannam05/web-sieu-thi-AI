@@ -79,12 +79,18 @@ def generate_meal_plan(
     strictly grounded in real-time branch inventory and user budget.
     """
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
-    model_name = (os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen").strip()
+    model_name = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    if model_name == "gemini-4-hydrogen":
+        model_name = "gemini-2.5-flash"
 
     in_stock = [p for p in available_products if p.get("stock", 0) > 0]
     product_map = {p["product_id"]: p for p in in_stock}
 
-    if not api_key or api_key == "your_gemini_api_key_here" or not in_stock:
+    if (
+        not api_key
+        or api_key.lower() in ("your_gemini_api_key_here", "placeholder", "none", "null")
+        or not in_stock
+    ):
         return _fallback_meal_plan(budget, servings, diet_goal, in_stock)
 
     inventory_lines = [
@@ -124,11 +130,11 @@ Lưu ý: Tổng tiền các ingredients PHẢI <= {budget} VND và quantity <= t
         from google import genai
 
         client = genai.Client(api_key=api_key)
-        interaction = client.interactions.create(
+        response = client.models.generate_content(
             model=model_name,
-            input=prompt,
+            contents=prompt,
         )
-        raw_text = (interaction.output_text or "").strip()
+        raw_text = (getattr(response, "text", None) or "").strip()
 
         # Extract JSON block cleanly
         json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
