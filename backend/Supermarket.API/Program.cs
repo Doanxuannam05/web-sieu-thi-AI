@@ -82,20 +82,12 @@ if (isPostgres)
 {
     var pgConnectionString = BuildPostgresConnectionString(rawConnectionString);
     builder.Services.AddDbContext<AppDbContext>(options =>
-        options.UseNpgsql(pgConnectionString, npgsqlOptions =>
-            npgsqlOptions.EnableRetryOnFailure(
-                maxRetryCount: 5,
-                maxRetryDelay: TimeSpan.FromSeconds(10),
-                errorCodesToAdd: null)));
+        options.UseNpgsql(pgConnectionString));
 }
 else
 {
     builder.Services.AddDbContext<AppDbContext>(options =>
-        options.UseSqlServer(rawConnectionString, sqlOptions =>
-            sqlOptions.EnableRetryOnFailure(
-                maxRetryCount: 5,
-                maxRetryDelay: TimeSpan.FromSeconds(10),
-                errorNumbersToAdd: null)));
+        options.UseSqlServer(rawConnectionString));
 }
 
 // 2. Repositories, UnitOfWork & Services
@@ -238,15 +230,24 @@ app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "Supe
 using (var scope = app.Services.CreateScope())
 {
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-    try
+    for (int attempt = 1; attempt <= 3; attempt++)
     {
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await SeedData.InitializeAsync(db);
-        logger.LogInformation("Database initialized and seeded successfully.");
-    }
-    catch (Exception ex)
-    {
-        logger.LogWarning(ex, "Could not auto-seed database on startup (ensure SQL Server is running).");
+        try
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await SeedData.InitializeAsync(db);
+            logger.LogInformation("Database initialized and seeded successfully.");
+            break;
+        }
+        catch (Exception ex) when (attempt < 3)
+        {
+            logger.LogWarning(ex, "Database not ready on attempt {Attempt}/3, retrying in 3s...", attempt);
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not auto-seed database on startup (ensure database is reachable).");
+        }
     }
 }
 
