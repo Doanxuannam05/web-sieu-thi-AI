@@ -19,7 +19,11 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
     ?? "Server=localhost,1433;Database=SupermarketO2ODb;User Id=sa;Password=YourStrong@Passw0rd2026;TrustServerCertificate=True;MultipleActiveResultSets=true";
 
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(connectionString));
+    options.UseSqlServer(connectionString, sqlOptions =>
+        sqlOptions.EnableRetryOnFailure(
+            maxRetryCount: 5,
+            maxRetryDelay: TimeSpan.FromSeconds(10),
+            errorNumbersToAdd: null)));
 
 // 2. Repositories, UnitOfWork & Services
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();

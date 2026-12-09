@@ -1,0 +1,71 @@
+name: Deploy Backend & AI to Azure Container Apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "ai-service/**"
+      - ".github/workflows/deploy-azure.yml"
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    name: Build Images & Update Azure Container Apps
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Azure Secrets Configuration
+        id: check_secrets
+        env:
+          HAS_CREDS: ${{ secrets.AZURE_CREDENTIALS != '' }}
+          HAS_ACR: ${{ secrets.ACR_NAME != '' }}
+          HAS_RG: ${{ secrets.AZURE_RESOURCE_GROUP != '' }}
+        run: |
+          if [ "$HAS_CREDS" = "true" ] && [ "$HAS_ACR" = "true" ] && [ "$HAS_RG" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Bo qua deploy Azure vi chua them du GitHub Secrets (AZURE_CREDENTIALS, ACR_NAME, AZURE_RESOURCE_GROUP). Xem docs/DEPLOY_VERCEL_AZURE.md."
+          fi
+
+      - name: Azure Login
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Login to Azure Container Registry
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: az acr login --name "${{ secrets.ACR_NAME }}"
+
+      - name: Build & Push AI Service Image
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          ACR_LOGIN_SERVER="${{ secrets.ACR_NAME }}.azurecr.io"
+          docker build -t "$ACR_LOGIN_SERVER/supermarket-ai-service:${{ github.sha }}" -t "$ACR_LOGIN_SERVER/supermarket-ai-service:latest" ./ai-service
+          docker push "$ACR_LOGIN_SERVER/supermarket-ai-service:${{ github.sha }}"
+          docker push "$ACR_LOGIN_SERVER/supermarket-ai-service:latest"
+
+      - name: Build & Push Backend API Image
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          ACR_LOGIN_SERVER="${{ secrets.ACR_NAME }}.azurecr.io"
+          docker build -t "$ACR_LOGIN_SERVER/supermarket-backend-api:${{ github.sha }}" -t "$ACR_LOGIN_SERVER/supermarket-backend-api:latest" ./backend/Supermarket.API
+          docker push "$ACR_LOGIN_SERVER/supermarket-backend-api:${{ github.sha }}"
+          docker push "$ACR_LOGIN_SERVER/supermarket-backend-api:latest"
+
+      - name: Update Azure Container Apps
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          ACR_LOGIN_SERVER="${{ secrets.ACR_NAME }}.azurecr.io"
+          az containerapp update \
+            --name supermarket-ai-service \
+            --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
+            --image "$ACR_LOGIN_SERVER/supermarket-ai-service:${{ github.sha }}"
+
+          az containerapp update \
+            --name supermarket-backend-api \
+            --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
+            --image "$ACR_LOGIN_SERVER/supermarket-backend-api:${{ github.sha }}"
