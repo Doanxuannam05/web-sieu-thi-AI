@@ -49,7 +49,15 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, o
         onSuccess(data.user);
       }
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Không thể đăng nhập/đăng ký. Vui lòng kiểm tra lại.');
+      if (err?.response?.data?.error) {
+        setError(err.response.data.error);
+      } else if (!err?.response) {
+        setError(
+          'Không kết nối được tới máy chủ Backend API. Vui lòng kiểm tra biến VITE_API_URL trên Vercel hoặc trạng thái server.'
+        );
+      } else {
+        setError('Không thể đăng nhập/đăng ký. Vui lòng kiểm tra lại.');
+      }
     } finally {
       setLoading(false);
     }

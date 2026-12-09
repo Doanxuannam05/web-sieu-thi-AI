@@ -20,6 +20,8 @@ import {
   Map as MapIcon,
   Navigation,
   ExternalLink,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { api, formatDate, formatVnd } from '../../services/api';
 import { createRealtimeConnection } from '../../services/realtime';
@@ -145,6 +147,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [toast, setToast] = useState<string>('');
+  const [apiError, setApiError] = useState<string>('');
 
   // Personal Profile & Password state
   const [profileName, setProfileName] = useState(user?.fullName || '');
@@ -208,12 +211,26 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const loadMeta = () => {
+    Promise.all([api.get('/branches'), api.get('/products/categories')])
+      .then(([bRes, cRes]) => {
+        setApiError('');
+        setBranches(bRes.data);
+        setCategories(cRes.data);
+        if (bRes.data.length > 0 && !bRes.data.some((b: any) => b.id === branchId)) {
+          setBranchId(bRes.data[0].id);
+        }
+      })
+      .catch((err: any) => {
+        setApiError(
+          err?.response?.data?.error ||
+            'Chưa kết nối được máy chủ Backend API (kiểm tra biến VITE_API_URL trên Vercel hoặc trạng thái server Azure/Tunnel).'
+        );
+      });
+  };
+
   useEffect(() => {
-    Promise.all([api.get('/branches'), api.get('/products/categories')]).then(([bRes, cRes]) => {
-      setBranches(bRes.data);
-      setCategories(cRes.data);
-      if (bRes.data.length > 0) setBranchId(bRes.data[0].id);
-    });
+    loadMeta();
   }, []);
 
   const loadBranchCatalog = () => {
@@ -223,6 +240,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
         params: { search: search || undefined, categoryId: selectedCategory || undefined },
       })
       .then((res) => {
+        setApiError('');
         setProducts(res.data);
         setProductImageMap((prev) => {
           const next = { ...prev };
@@ -231,6 +249,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           });
           return next;
         });
+      })
+      .catch((err: any) => {
+        setApiError(
+          err?.response?.data?.error ||
+            'Chưa kết nối được máy chủ Backend API (kiểm tra biến VITE_API_URL trên Vercel hoặc trạng thái server Azure/Tunnel).'
+        );
       });
   };
 
@@ -670,13 +694,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   ];
 
   return (
-    <div className="min-h-screen bg-[#f8f9fb] flex flex-col">
+    <div className="min-h-screen bg-[#f8f9fb] flex flex-col overflow-x-hidden">
       {/* Minimalist Frosted Glass Header */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-slate-200/70">
-        <div className="max-w-7xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
-            <button onClick={() => setTab('shop')} className="flex items-center gap-2.5 cursor-pointer">
-              <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-md shadow-rose-600/25">
+      <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-slate-200/70">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-5 h-14 md:h-16 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <button onClick={() => setTab('shop')} className="flex items-center gap-2 cursor-pointer shrink-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-md shadow-rose-600/25">
                 <ShoppingBag className="w-4 h-4" />
               </div>
               <span className="font-extrabold text-base tracking-tight text-slate-900">WinMart</span>
@@ -703,8 +727,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             </div>
           </div>
 
-          {/* Shared-Layout Animated Tabs */}
-          <nav className="flex items-center gap-1 bg-slate-100/80 p-1 rounded-full">
+          {/* Desktop Tabs */}
+          <nav className="hidden md:flex items-center gap-1 bg-slate-100/80 p-1 rounded-full">
             {tabs.map((t) => {
               const Icon = t.icon;
               const isActive = tab === t.key;
@@ -728,7 +752,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   )}
                   <span className="relative z-10 inline-flex items-center gap-1.5">
                     <Icon className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{t.label}</span>
+                    <span>{t.label}</span>
                     {t.badge ? (
                       <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
                         {t.badge}
@@ -741,33 +765,110 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           </nav>
 
           {/* Right User (Opens Personal Profile & Loyalty) */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             {user ? (
               <button
                 onClick={() => setTab('profile')}
                 title="Thông tin tài khoản & Điểm tích lũy"
-                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer shrink-0 ${
                   tab === 'profile'
                     ? 'bg-slate-900 text-white shadow-sm'
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
                 }`}
               >
                 <User className="w-3.5 h-3.5 shrink-0" />
-                <span className="whitespace-nowrap">{user.fullName}</span>
+                <span className="whitespace-nowrap max-w-[130px] sm:max-w-none truncate">{user.fullName}</span>
               </button>
             ) : (
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={() => setShowAuth(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm cursor-pointer whitespace-nowrap shrink-0"
               >
-                <User className="w-3.5 h-3.5" /> Đăng nhập
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span>Đăng nhập</span>
               </motion.button>
             )}
           </div>
         </div>
+
+        {/* Mobile Branch Picker + Compact 5-Tab Bar */}
+        <div className="md:hidden border-t border-slate-100 px-3 py-1.5 space-y-1.5 bg-white/95">
+          {branches.length > 0 && (
+            <div className="flex items-center gap-1.5 bg-slate-100/90 px-3 py-1.5 rounded-xl text-xs">
+              <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <select
+                value={branchId}
+                onChange={(e) => {
+                  setBranchId(Number(e.target.value));
+                  setCart([]);
+                  setVoucherCode('');
+                  setVoucherPickerOpen(false);
+                }}
+                className="bg-transparent text-slate-700 font-semibold outline-none flex-1 min-w-0 truncate"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <nav className="grid grid-cols-5 gap-1">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const isActive = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  onClick={() => {
+                    if (t.key === 'member' && !user) setShowAuth(true);
+                    else setTab(t.key);
+                  }}
+                  className={`relative py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                    isActive
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span className="truncate max-w-full">{t.label}</span>
+                  {t.badge ? (
+                    <span className="absolute top-0.5 right-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                      {t.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       </header>
+
+      {/* Main API Offline Warning Banner */}
+      {apiError && (
+        <div className="max-w-7xl w-full mx-auto px-3.5 sm:px-5 pt-4">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+            <div className="flex items-start sm:items-center gap-2.5 flex-1 min-w-[220px]">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+              <span>{apiError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                loadMeta();
+                loadBranchCatalog();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-900 text-white text-[11px] font-semibold hover:bg-amber-800 cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3 h-3" /> Thử lại
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Toast */}
       <AnimatePresence>
@@ -785,7 +886,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-5 py-7">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-5 py-5 sm:py-7">
         <AnimatePresence mode="wait">
           {/* TAB 1: SHOP */}
           {tab === 'shop' && (
@@ -824,7 +925,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
               {/* Clean Search + Category Filter */}
               <div className="flex flex-wrap gap-3 items-center justify-between">
-                <div className="relative flex-1 min-w-[240px] max-w-md">
+                <div className="relative min-w-0 w-full sm:flex-1 sm:max-w-md">
                   <Search className="w-4 h-4 text-slate-400 absolute left-4 top-3" />
                   <input
                     value={search}
