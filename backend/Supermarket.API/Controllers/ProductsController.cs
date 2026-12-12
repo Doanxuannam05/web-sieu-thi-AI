@@ -23,7 +23,7 @@ public class ProductsController : ControllerBase
     [HttpGet("categories")]
     public async Task<ActionResult<List<CategoryDto>>> GetCategories()
     {
-        var list = await _context.Categories.OrderBy(c => c.Name)
+        var list = await _context.Categories.AsNoTracking().OrderBy(c => c.Name)
             .Select(c => new CategoryDto(c.Id, c.Name, c.Slug, c.Description, c.Icon, c.Products.Count))
             .ToListAsync();
         return Ok(list);
@@ -88,7 +88,7 @@ public class ProductsController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<List<ProductDto>>> GetMasterProducts([FromQuery] string? search, [FromQuery] int? categoryId)
     {
-        var query = _context.Products.Include(p => p.Category).AsQueryable();
+        var query = _context.Products.AsNoTracking().Include(p => p.Category).AsQueryable();
         if (!string.IsNullOrWhiteSpace(search))
         {
             var s = search.Trim().ToLower();
@@ -204,7 +204,7 @@ public class ProductsController : ControllerBase
         [FromQuery] bool onlyAvailable = true)
     {
         var now = DateTime.UtcNow;
-        var productsQuery = _context.Products.Include(p => p.Category).Where(p => p.IsActive).AsQueryable();
+        var productsQuery = _context.Products.AsNoTracking().Include(p => p.Category).Where(p => p.IsActive).AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -216,10 +216,12 @@ public class ProductsController : ControllerBase
 
         var products = await productsQuery.OrderBy(p => p.Name).ToListAsync();
         var branchProducts = await _context.BranchProducts
+            .AsNoTracking()
             .Where(bp => bp.BranchId == branchId)
             .ToDictionaryAsync(bp => bp.ProductId);
 
         var stockMap = await _context.InventoryBatches
+            .AsNoTracking()
             .Where(b => b.BranchId == branchId && b.QuantityRemaining > 0 && b.ExpiryDate > now)
             .GroupBy(b => b.ProductId)
             .Select(g => new
@@ -259,14 +261,16 @@ public class ProductsController : ControllerBase
     public async Task<ActionResult<BranchProductStockDto>> LookupByBarcode(int branchId, string barcode)
     {
         var now = DateTime.UtcNow;
-        var p = await _context.Products.Include(x => x.Category)
+        var p = await _context.Products.AsNoTracking().Include(x => x.Category)
             .FirstOrDefaultAsync(x => x.Barcode == barcode.Trim())
             ?? throw new KeyNotFoundException($"Không tìm thấy sản phẩm với mã vạch '{barcode}'.");
 
         var bp = await _context.BranchProducts
+            .AsNoTracking()
             .FirstOrDefaultAsync(x => x.BranchId == branchId && x.ProductId == p.Id);
 
         var batches = await _context.InventoryBatches
+            .AsNoTracking()
             .Where(b => b.BranchId == branchId && b.ProductId == p.Id && b.QuantityRemaining > 0 && b.ExpiryDate > now)
             .OrderBy(b => b.ExpiryDate)
             .ToListAsync();

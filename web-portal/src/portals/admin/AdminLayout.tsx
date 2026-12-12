@@ -34,7 +34,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ user, onLogout, childr
   return (
     <div className="min-h-screen bg-[#fafafa] text-zinc-950 flex flex-col">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-zinc-200/80">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-zinc-200/80">
         <div className="max-w-[1360px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
           {/* Brand */}
           <div className="flex items-center gap-8">
@@ -119,14 +119,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ user, onLogout, childr
 
       {/* Main Content */}
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 py-8">
-        <motion.div
-          key={location.pathname}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        >
+        <div key={location.pathname} className="animate-tab-in">
           {children}
-        </motion.div>
+        </div>
       </main>
 
       <footer className="border-t border-zinc-200/80 bg-white mt-auto">

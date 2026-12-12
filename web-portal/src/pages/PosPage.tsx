@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { ScanBarcode, Trash2, UserCheck, CreditCard, CheckCircle2, Plus, Minus } from 'lucide-react';
 import { api, formatVnd } from '../services/api';
 import { createRealtimeConnection } from '../services/realtime';
@@ -107,15 +107,18 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     });
   };
 
-  const trimmedQuery = barcodeInput.trim();
-  const filteredProducts = products.filter((p) => {
-    const matchesCat = selectedCategory === null || p.categoryId === selectedCategory;
-    if (!matchesCat) return false;
-    if (!trimmedQuery) return true;
-    const qLower = trimmedQuery.toLowerCase();
-    const qNorm = normalizeText(trimmedQuery);
-    return p.barcode.toLowerCase().includes(qLower) || normalizeText(p.name).includes(qNorm);
-  });
+  const deferredBarcodeInput = useDeferredValue(barcodeInput);
+  const trimmedQuery = deferredBarcodeInput.trim();
+  const filteredProducts = useMemo(() => {
+    return products.filter((p) => {
+      const matchesCat = selectedCategory === null || p.categoryId === selectedCategory;
+      if (!matchesCat) return false;
+      if (!trimmedQuery) return true;
+      const qLower = trimmedQuery.toLowerCase();
+      const qNorm = normalizeText(trimmedQuery);
+      return p.barcode.toLowerCase().includes(qLower) || normalizeText(p.name).includes(qNorm);
+    });
+  }, [products, selectedCategory, trimmedQuery]);
 
   const handleBarcodeScan = async (e: React.FormEvent) => {
     e.preventDefault();

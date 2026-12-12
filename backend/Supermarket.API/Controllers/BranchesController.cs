@@ -21,7 +21,7 @@ public class BranchesController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<List<BranchDto>>> GetAll([FromQuery] bool includeInactive = false)
     {
-        var query = _context.Branches.AsQueryable();
+        var query = _context.Branches.AsNoTracking().AsQueryable();
         if (!includeInactive)
             query = query.Where(b => b.IsActive);
 

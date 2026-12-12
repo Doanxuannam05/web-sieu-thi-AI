@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Package } from 'lucide-react';
 import { resolveMediaUrl } from '../services/api';
 
@@ -8,6 +8,7 @@ interface ProductImageProps {
   categoryName?: string | null;
   className?: string;
   iconClassName?: string;
+  priority?: boolean;
 }
 
 function getCategoryPalette(categoryName?: string | null): string {
@@ -25,35 +26,64 @@ function getCategoryPalette(categoryName?: string | null): string {
   return 'bg-slate-100 text-slate-400';
 }
 
-export const ProductImage: React.FC<ProductImageProps> = ({
-  src,
-  alt,
-  categoryName,
-  className = 'w-full h-full object-cover',
-  iconClassName = 'w-6 h-6',
-}) => {
-  const resolved = resolveMediaUrl(src);
-  const [failed, setFailed] = useState(false);
+export const ProductImage: React.FC<ProductImageProps> = React.memo(
+  ({
+    src,
+    alt,
+    categoryName,
+    className = 'w-full h-full object-cover',
+    iconClassName = 'w-6 h-6',
+    priority = false,
+  }) => {
+    const resolved = resolveMediaUrl(src);
+    const imgRef = useRef<HTMLImageElement | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
-    setFailed(false);
-  }, [resolved]);
+    useEffect(() => {
+      setFailed(false);
+      const img = imgRef.current;
+      if (img && img.complete && img.naturalWidth > 0) {
+        setLoaded(true);
+      } else {
+        setLoaded(false);
+      }
+    }, [resolved]);
 
-  if (!resolved || failed) {
+    if (!resolved || failed) {
+      return (
+        <div
+          className={`w-full h-full flex items-center justify-center ${getCategoryPalette(
+            categoryName
+          )}`}
+        >
+          <Package className={iconClassName} />
+        </div>
+      );
+    }
+
+    const fetchPriorityAttr = {
+      fetchPriority: priority ? 'high' : 'auto',
+    } as Record<string, string>;
+
     return (
-      <div className={`w-full h-full flex items-center justify-center ${getCategoryPalette(categoryName)}`}>
-        <Package className={iconClassName} />
+      <div className="relative w-full h-full bg-slate-100 overflow-hidden">
+        <img
+          ref={imgRef}
+          src={resolved}
+          alt={alt}
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          {...fetchPriorityAttr}
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={`${className} transition-opacity duration-200 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
       </div>
     );
   }
+);
 
-  return (
-    <img
-      src={resolved}
-      alt={alt}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={className}
-    />
-  );
-};
+ProductImage.displayName = 'ProductImage';

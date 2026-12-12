@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ShoppingBag,
@@ -32,17 +32,57 @@ import {
   saveAuthSession,
   UserProfile,
 } from '../../store/authStore';
-import { CustomerAuthModal } from './CustomerAuthModal';
 import { LuxuryBackdrop } from '../../components/LuxuryBackdrop';
-import { VietQrPaymentCard } from '../../components/VietQrPaymentCard';
-import { CustomerBranchMap } from '../../components/CustomerBranchMap';
 import { ProductImage } from '../../components/ProductImage';
+import { ProductCardSkeleton, ShopProductCard } from './ShopProductCard';
 import {
   buildGoogleMapAddressEmbedUrl,
   buildGoogleMapCoordsEmbedUrl,
   buildGoogleMapsDirectionsUrl,
   buildGoogleMapsSearchUrl,
 } from '../../utils/maps';
+
+const CustomerAuthModal = lazy(() =>
+  import('./CustomerAuthModal').then((m) => ({ default: m.CustomerAuthModal }))
+);
+const VietQrPaymentCard = lazy(() =>
+  import('../../components/VietQrPaymentCard').then((m) => ({ default: m.VietQrPaymentCard }))
+);
+const CustomerBranchMap = lazy(() =>
+  import('../../components/CustomerBranchMap').then((m) => ({ default: m.CustomerBranchMap }))
+);
+
+const SWR_PREFIX = 'wm_swr_v1_';
+const SWR_TTL_MS = 5 * 60 * 1000;
+
+function readSwrCache<T>(key: string): T | null {
+  try {
+    const raw = sessionStorage.getItem(`${SWR_PREFIX}${key}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { ts: number; data: T };
+    if (Date.now() - parsed.ts > SWR_TTL_MS) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeSwrCache<T>(key: string, data: T): void {
+  try {
+    sessionStorage.setItem(`${SWR_PREFIX}${key}`, JSON.stringify({ ts: Date.now(), data }));
+  } catch {
+    // Ignore storage quota / Safari private mode errors
+  }
+}
+
+function normalizeSearchText(str: string): string {
+  return str
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
 
 interface CustomerPortalProps {
   user: UserProfile | null;
@@ -68,16 +108,31 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [mapFocusBranchId, setMapFocusBranchId] = useState<number | null>(null);
   const [showDeliveryMapPreview, setShowDeliveryMapPreview] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
-  const [branches, setBranches] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
+  const [branches, setBranches] = useState<any[]>(() => readSwrCache<any[]>('branches') || []);
+  const [categories, setCategories] = useState<any[]>(() => readSwrCache<any[]>('categories') || []);
   const [branchId, setBranchId] = useState<number>(1);
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [search, setSearch] = useState('');
-  const [products, setProducts] = useState<any[]>([]);
-  const [productImageMap, setProductImageMap] = useState<Record<number, { imageUrl?: string | null; categoryName?: string }>>({});
+  const deferredSearch = useDeferredValue(search);
+  const [products, setProducts] = useState<any[]>(() => readSwrCache<any[]>('catalog_1') || []);
+  const [loadingCatalog, setLoadingCatalog] = useState<boolean>(() => !readSwrCache<any[]>('catalog_1'));
+  const [productImageMap, setProductImageMap] = useState<Record<number, { imageUrl?: string | null; categoryName?: string }>>(() => {
+    const cached = readSwrCache<any[]>('catalog_1');
+    if (!cached) return {};
+    const map: Record<number, { imageUrl?: string | null; categoryName?: string }> = {};
+    cached.forEach((p: any) => {
+      map[p.productId] = { imageUrl: p.imageUrl, categoryName: p.categoryName };
+    });
+    return map;
+  });
+  const productImageMapRef = useRef(productImageMap);
+  productImageMapRef.current = productImageMap;
+  const catalogSectionRef = useRef<HTMLElement | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 12;
-  const [homeRecs, setHomeRecs] = useState<any[]>([]);
+  const [homeRecs, setHomeRecs] = useState<any[]>(
+    () => readSwrCache<any[]>(`recs_1_${user?.preferenceTags || 'Eat Clean'}`) || []
+  );
   const [cart, setCart] = useState<CartItem[]>([]);
   const [aprioriRecs, setAprioriRecs] = useState<any[]>([]);
   const [aprioriStrategy, setAprioriStrategy] = useState('');
@@ -147,6 +202,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [toast, setToast] = useState<string>('');
+  const toastTimerRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const hasScheduledRetryRef = useRef(false);
   const [apiError, setApiError] = useState<string>('');
 
   // Personal Profile & Password state
@@ -162,12 +220,30 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [confirmPassword, setConfirmPassword] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 4500);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast('');
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+    };
+  }, []);
+
+  const isTransientServerWakeError = (err: any) => {
+    const status = err?.response?.status;
+    return !err?.response || status === 502 || status === 503 || status === 504;
   };
 
-  const loadAvailableVouchers = async () => {
+  const loadAvailableVouchers = useCallback(async () => {
     if (!branchId) return;
     setLoadingVouchers(true);
     try {
@@ -189,17 +265,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     } finally {
       setLoadingVouchers(false);
     }
-  };
+  }, [branchId]);
 
   useEffect(() => {
     loadAvailableVouchers();
-  }, [branchId, user?.id]);
+  }, [loadAvailableVouchers, user?.id]);
 
   useEffect(() => {
-    if (tab === 'cart') {
+    if (tab === 'cart' && availableVouchers.length === 0) {
       loadAvailableVouchers();
     }
-  }, [tab]);
+  }, [tab, availableVouchers.length, loadAvailableVouchers]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -211,12 +287,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const loadMeta = () => {
+  const loadMeta = useCallback((isManualRetry = false) => {
+    if (isManualRetry) {
+      hasScheduledRetryRef.current = false;
+    }
     Promise.all([api.get('/branches'), api.get('/products/categories')])
       .then(([bRes, cRes]) => {
         setApiError('');
         setBranches(bRes.data);
         setCategories(cRes.data);
+        writeSwrCache('branches', bRes.data);
+        writeSwrCache('categories', cRes.data);
         if (bRes.data.length > 0 && !bRes.data.some((b: any) => b.id === branchId)) {
           setBranchId(bRes.data[0].id);
         }
@@ -224,24 +305,45 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       .catch((err: any) => {
         setApiError(
           err?.response?.data?.error ||
-            'Chưa kết nối được máy chủ Backend API (kiểm tra biến VITE_API_URL trên Vercel hoặc trạng thái server Azure/Tunnel).'
+            'Máy chủ đang khởi động lại (khoảng 30 giây trên gói miễn phí) hoặc tạm mất kết nối. Vui lòng chờ giây lát hoặc bấm Thử lại.'
         );
+        if (isTransientServerWakeError(err) && !hasScheduledRetryRef.current) {
+          hasScheduledRetryRef.current = true;
+          retryTimerRef.current = window.setTimeout(() => {
+            loadMeta(false);
+          }, 3500);
+        }
       });
-  };
+  }, [branchId]);
 
   useEffect(() => {
     loadMeta();
-  }, []);
+  }, [loadMeta]);
 
-  const loadBranchCatalog = () => {
-    if (!branchId) return;
+  const loadBranchCatalog = useCallback((targetBranchId = branchId) => {
+    if (!targetBranchId) return;
+    const cachedCatalog = readSwrCache<any[]>(`catalog_${targetBranchId}`);
+    if (cachedCatalog) {
+      setProducts(cachedCatalog);
+      setLoadingCatalog(false);
+      setProductImageMap((prev) => {
+        const next = { ...prev };
+        cachedCatalog.forEach((p: any) => {
+          next[p.productId] = { imageUrl: p.imageUrl, categoryName: p.categoryName };
+        });
+        return next;
+      });
+    } else {
+      setLoadingCatalog(true);
+    }
+
     api
-      .get(`/products/branch/${branchId}`, {
-        params: { search: search || undefined, categoryId: selectedCategory || undefined },
-      })
+      .get(`/products/branch/${targetBranchId}`)
       .then((res) => {
         setApiError('');
         setProducts(res.data);
+        setLoadingCatalog(false);
+        writeSwrCache(`catalog_${targetBranchId}`, res.data);
         setProductImageMap((prev) => {
           const next = { ...prev };
           (res.data || []).forEach((p: any) => {
@@ -251,38 +353,76 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
         });
       })
       .catch((err: any) => {
+        setLoadingCatalog(false);
         setApiError(
           err?.response?.data?.error ||
-            'Chưa kết nối được máy chủ Backend API (kiểm tra biến VITE_API_URL trên Vercel hoặc trạng thái server Azure/Tunnel).'
+            'Máy chủ đang khởi động lại (khoảng 30 giây trên gói miễn phí) hoặc tạm mất kết nối. Vui lòng chờ giây lát hoặc bấm Thử lại.'
         );
+        if (isTransientServerWakeError(err) && !hasScheduledRetryRef.current) {
+          hasScheduledRetryRef.current = true;
+          retryTimerRef.current = window.setTimeout(() => {
+            loadBranchCatalog(targetBranchId);
+          }, 3500);
+        }
       });
-  };
+  }, [branchId]);
 
+  // Fetch full branch catalog once per branch change (filtering/search happens at 0ms on client)
+  useEffect(() => {
+    if (!branchId) return;
+    loadBranchCatalog(branchId);
+  }, [branchId, loadBranchCatalog]);
+
+  // Reset pagination when filters change
   useEffect(() => {
     setCurrentPage(1);
-    if (!branchId) return;
-    loadBranchCatalog();
+  }, [branchId, selectedCategory, deferredSearch]);
 
-    api
-      .post('/ai/recommend', {
-        branchId,
-        cartProductIds: [],
-        preferenceTags: user?.preferenceTags || 'Eat Clean',
-        topK: 4,
-      })
-      .then((res) => setHomeRecs(res.data.recommendations || []))
-      .catch(() => setHomeRecs([]));
-  }, [branchId, search, selectedCategory, user?.preferenceTags]);
-
+  // Decouple AI home recommendations from search & category clicks
   useEffect(() => {
-    if (cart.length === 0) {
-      setAprioriRecs([]);
-      return;
+    if (!branchId) return;
+    const prefKey = user?.preferenceTags || 'Eat Clean';
+    const cacheKey = `recs_${branchId}_${prefKey}`;
+    const cachedRecs = readSwrCache<any[]>(cacheKey);
+    if (cachedRecs) {
+      setHomeRecs(cachedRecs);
     }
     api
       .post('/ai/recommend', {
         branchId,
-        cartProductIds: cart.map((c) => c.productId),
+        cartProductIds: [],
+        preferenceTags: prefKey,
+        topK: 4,
+      })
+      .then((res) => {
+        const recs = res.data.recommendations || [];
+        setHomeRecs(recs);
+        writeSwrCache(cacheKey, recs);
+      })
+      .catch(() => {
+        if (!cachedRecs) setHomeRecs([]);
+      });
+  }, [branchId, user?.preferenceTags]);
+
+  const cartIdsKey = useMemo(
+    () =>
+      cart
+        .map((c) => c.productId)
+        .sort((a, b) => a - b)
+        .join(','),
+    [cart]
+  );
+
+  useEffect(() => {
+    if (!cartIdsKey) {
+      setAprioriRecs([]);
+      return;
+    }
+    const cartProductIds = cartIdsKey.split(',').map(Number);
+    api
+      .post('/ai/recommend', {
+        branchId,
+        cartProductIds,
         preferenceTags: user?.preferenceTags || '',
         topK: 4,
       })
@@ -291,9 +431,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
         setAprioriStrategy(res.data.strategy || '');
       })
       .catch(() => setAprioriRecs([]));
-  }, [cart.length, branchId]);
+  }, [cartIdsKey, branchId, user?.preferenceTags]);
 
-  const loadMemberData = () => {
+  const loadMemberData = useCallback(() => {
     if (!user) return;
     Promise.all([api.get('/orders/loyalty/me'), api.get('/orders')])
       .then(([lRes, oRes]) => {
@@ -301,7 +441,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
         setMyOrders(oRes.data);
       })
       .catch(console.error);
-  };
+  }, [user]);
 
   useEffect(() => {
     if (user) {
@@ -315,7 +455,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           : []
       );
     }
-  }, [user?.id, tab]);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (user && (tab === 'member' || tab === 'profile')) {
+      loadMemberData();
+    }
+  }, [tab, user?.id]);
 
   useEffect(() => {
     const disconnect = createRealtimeConnection({
@@ -347,15 +493,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
         }
       },
       onStockUpdated: () => {
-        loadBranchCatalog();
+        loadBranchCatalog(branchId);
       },
     });
     return disconnect;
-  }, [user?.phoneNumber, branchId]);
+  }, [user?.phoneNumber, branchId, loadBranchCatalog, loadMemberData, showToast]);
 
-  const addToCart = (item: Omit<CartItem, 'quantity'>, qty = 1) => {
+  const addToCart = useCallback((item: Omit<CartItem, 'quantity'>, qty = 1) => {
     if (item.stock <= 0) return;
-    const mapped = productImageMap[item.productId];
+    const mapped = productImageMapRef.current[item.productId];
     const enrichedItem: Omit<CartItem, 'quantity'> = {
       ...item,
       imageUrl: item.imageUrl ?? mapped?.imageUrl ?? null,
@@ -378,7 +524,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       return [...prev, { ...enrichedItem, quantity: Math.min(enrichedItem.stock, qty) }];
     });
     showToast(`Đã thêm ${enrichedItem.name}`);
-  };
+  }, [showToast]);
 
   const openCheckoutModal = () => {
     if (!user) {
@@ -619,35 +765,43 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     }
   };
 
-  const totalCartCount = cart.reduce((s, c) => s + c.quantity, 0);
-  const subTotal = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+  const totalCartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
+  const subTotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
 
-  const evaluateVoucher = (v: any) => {
-    const minOrder = v.minOrderAmount || 0;
-    const meetsMin = subTotal >= minOrder;
-    const meetsTarget =
-      !v.targetProductId || cart.some((c) => c.productId === v.targetProductId);
-    let discount =
-      v.discountType === 'Percentage'
-        ? Math.round((subTotal * (v.discountValue || 0)) / 100)
-        : v.discountValue || 0;
-    if (v.maxDiscountAmount && discount > v.maxDiscountAmount) {
-      discount = v.maxDiscountAmount;
-    }
-    discount = Math.min(subTotal, Math.max(0, discount));
-    return {
-      eligible: meetsMin && meetsTarget,
-      meetsMin,
-      meetsTarget,
-      shortfall: Math.max(0, minOrder - subTotal),
-      estimatedDiscount: discount,
-    };
-  };
+  const evaluateVoucher = useCallback(
+    (v: any) => {
+      const minOrder = v.minOrderAmount || 0;
+      const meetsMin = subTotal >= minOrder;
+      const meetsTarget =
+        !v.targetProductId || cart.some((c) => c.productId === v.targetProductId);
+      let discount =
+        v.discountType === 'Percentage'
+          ? Math.round((subTotal * (v.discountValue || 0)) / 100)
+          : v.discountValue || 0;
+      if (v.maxDiscountAmount && discount > v.maxDiscountAmount) {
+        discount = v.maxDiscountAmount;
+      }
+      discount = Math.min(subTotal, Math.max(0, discount));
+      return {
+        eligible: meetsMin && meetsTarget,
+        meetsMin,
+        meetsTarget,
+        shortfall: Math.max(0, minOrder - subTotal),
+        estimatedDiscount: discount,
+      };
+    },
+    [subTotal, cart]
+  );
 
   const normalizedVoucherCode = voucherCode.trim().toUpperCase();
-  const selectedVoucher =
-    availableVouchers.find((v) => v.code?.toUpperCase() === normalizedVoucherCode) || null;
-  const selectedVoucherEval = selectedVoucher ? evaluateVoucher(selectedVoucher) : null;
+  const selectedVoucher = useMemo(
+    () => availableVouchers.find((v) => v.code?.toUpperCase() === normalizedVoucherCode) || null,
+    [availableVouchers, normalizedVoucherCode]
+  );
+  const selectedVoucherEval = useMemo(
+    () => (selectedVoucher ? evaluateVoucher(selectedVoucher) : null),
+    [selectedVoucher, evaluateVoucher]
+  );
   const voucherDiscount =
     selectedVoucher && selectedVoucherEval?.eligible
       ? selectedVoucherEval.estimatedDiscount
@@ -661,25 +815,45 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   );
   const finalTotal = Math.max(0, subTotal - voucherDiscount - effectivePointsDiscount);
 
-  const visibleVouchers = [...availableVouchers]
-    .filter((v) => {
-      if (!normalizedVoucherCode) return true;
-      if (selectedVoucher) return true;
-      return (
-        v.code?.toUpperCase().includes(normalizedVoucherCode) ||
-        v.name?.toLowerCase().includes(normalizedVoucherCode.toLowerCase())
-      );
-    })
-    .sort((a, b) => {
-      const ea = evaluateVoucher(a);
-      const eb = evaluateVoucher(b);
-      if (ea.eligible !== eb.eligible) return ea.eligible ? -1 : 1;
-      return eb.estimatedDiscount - ea.estimatedDiscount;
-    });
+  const visibleVouchers = useMemo(() => {
+    return [...availableVouchers]
+      .filter((v) => {
+        if (!normalizedVoucherCode) return true;
+        if (selectedVoucher) return true;
+        return (
+          v.code?.toUpperCase().includes(normalizedVoucherCode) ||
+          v.name?.toLowerCase().includes(normalizedVoucherCode.toLowerCase())
+        );
+      })
+      .sort((a, b) => {
+        const ea = evaluateVoucher(a);
+        const eb = evaluateVoucher(b);
+        if (ea.eligible !== eb.eligible) return ea.eligible ? -1 : 1;
+        return eb.estimatedDiscount - ea.estimatedDiscount;
+      });
+  }, [availableVouchers, normalizedVoucherCode, selectedVoucher, evaluateVoucher]);
 
-  const activeBranch = branches.find((b) => b.id === branchId);
-  const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
-  const paginatedProducts = products.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const filteredProducts = useMemo(() => {
+    const qRaw = deferredSearch.trim();
+    const qLower = qRaw.toLowerCase();
+    const qNorm = normalizeSearchText(qRaw);
+    return products.filter((p) => {
+      if (selectedCategory !== null && p.categoryId !== selectedCategory) return false;
+      if (!qRaw) return true;
+      return (
+        normalizeSearchText(p.name || '').includes(qNorm) ||
+        (p.barcode || '').toLowerCase().includes(qLower) ||
+        normalizeSearchText(p.categoryName || '').includes(qNorm)
+      );
+    });
+  }, [products, selectedCategory, deferredSearch]);
+
+  const activeBranch = useMemo(() => branches.find((b) => b.id === branchId), [branches, branchId]);
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [filteredProducts, currentPage]
+  );
   const activeCategoryName =
     selectedCategory === null
       ? 'Tất cả nhóm sản phẩm'
@@ -696,7 +870,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   return (
     <div className="min-h-screen bg-[#f8f9fb] flex flex-col overflow-x-hidden">
       {/* Minimalist Frosted Glass Header */}
-      <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-slate-200/70">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200/70">
         <div className="max-w-7xl mx-auto px-3.5 sm:px-5 h-14 md:h-16 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-4 min-w-0">
             <button onClick={() => setTab('shop')} className="flex items-center gap-2 cursor-pointer shrink-0">
@@ -780,15 +954,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                 <span className="whitespace-nowrap max-w-[130px] sm:max-w-none truncate">{user.fullName}</span>
               </button>
             ) : (
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.97 }}
+              <button
+                type="button"
                 onClick={() => setShowAuth(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm transition-transform duration-150 active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <User className="w-3.5 h-3.5 shrink-0" />
                 <span>Đăng nhập</span>
-              </motion.button>
+              </button>
             )}
           </div>
         </div>
@@ -859,8 +1032,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             <button
               type="button"
               onClick={() => {
-                loadMeta();
-                loadBranchCatalog();
+                loadMeta(true);
+                loadBranchCatalog(branchId);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-900 text-white text-[11px] font-semibold hover:bg-amber-800 cursor-pointer shrink-0"
             >
@@ -887,18 +1060,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-5 py-5 sm:py-7">
-        <AnimatePresence mode="wait">
           {/* TAB 1: SHOP */}
           {tab === 'shop' && (
-            <motion.div
-              key="tab-shop"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.25 }}
-              className="space-y-8"
-            >
-              {/* Luxury ThreeUI WebGL Hero */}
+            <div key="tab-shop" className="animate-tab-in space-y-8">
+              {/* Luxury CSS Aurora Hero */}
               <div className="relative rounded-3xl overflow-hidden min-h-[220px] flex items-center p-8 sm:p-10 shadow-xl">
                 <LuxuryBackdrop theme="crimson" />
                 <div className="relative z-10 w-full flex flex-wrap items-center justify-between gap-6 text-white">
@@ -912,14 +1077,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                       Đi chợ thông minh cùng AI.
                     </h2>
                   </div>
-                  <motion.button
-                    whileHover={{ scale: 1.03, y: -2 }}
-                    whileTap={{ scale: 0.97 }}
+                  <button
+                    type="button"
                     onClick={() => setTab('ai')}
-                    className="px-6 py-3 rounded-full bg-white text-slate-900 font-bold text-sm shadow-2xl inline-flex items-center gap-2 cursor-pointer"
+                    className="px-6 py-3 rounded-full bg-white text-slate-900 font-bold text-sm shadow-2xl inline-flex items-center gap-2 transition-transform duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4 text-rose-600" /> Trò chuyện AI Trợ lý
-                  </motion.button>
+                  </button>
                 </div>
               </div>
 
@@ -972,10 +1136,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     {homeRecs.map((r) => {
                       const imgMeta = productImageMap[r.productId];
                       return (
-                        <motion.div
+                        <div
                           key={r.productId}
-                          whileHover={{ y: -3 }}
-                          className="bg-white rounded-2xl p-3.5 border border-slate-200/70 shadow-sm hover:shadow-md transition flex flex-col justify-between"
+                          className="bg-white rounded-2xl p-3.5 border border-slate-200/70 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-150 flex flex-col justify-between"
                         >
                           <div className="flex items-start gap-3">
                             <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-slate-100">
@@ -1005,12 +1168,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                                   categoryName: imgMeta?.categoryName,
                                 })
                               }
-                              className="w-8 h-8 rounded-full bg-slate-900 hover:bg-rose-600 text-white flex items-center justify-center transition cursor-pointer"
+                              className="w-8 h-8 rounded-full bg-slate-900 hover:bg-rose-600 text-white flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer"
                             >
                               <Plus className="w-4 h-4" />
                             </button>
                           </div>
-                        </motion.div>
+                        </div>
                       );
                     })}
                   </div>
@@ -1018,78 +1181,30 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
               )}
 
               {/* Grouped & Paginated Product Grid */}
-              <section className="space-y-4">
+              <section ref={catalogSectionRef} className="space-y-4 scroll-mt-20">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-slate-900">{activeCategoryName}</h3>
                   <span className="text-xs text-slate-400">
-                    Hiển thị {products.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
-                    {Math.min(currentPage * PAGE_SIZE, products.length)} / {products.length} sản phẩm
+                    Hiển thị {filteredProducts.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
+                    {Math.min(currentPage * PAGE_SIZE, filteredProducts.length)} / {filteredProducts.length} sản phẩm
                   </span>
                 </div>
 
-                {paginatedProducts.length === 0 ? (
+                {loadingCatalog && filteredProducts.length === 0 ? (
+                  <ProductCardSkeleton count={8} />
+                ) : paginatedProducts.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-slate-200/70 p-12 text-center text-sm text-slate-400">
                     Không tìm thấy sản phẩm phù hợp trong nhóm này.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                    {paginatedProducts.map((p) => (
-                      <motion.div
+                    {paginatedProducts.map((p, idx) => (
+                      <ShopProductCard
                         key={p.productId}
-                        whileHover={{ y: -4 }}
-                        transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                        className="group bg-white rounded-2xl border border-slate-200/70 overflow-hidden flex flex-col justify-between shadow-sm hover:shadow-xl hover:shadow-slate-200/50 transition-shadow"
-                      >
-                        <div>
-                          <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                            <ProductImage
-                              src={p.imageUrl}
-                              alt={p.name}
-                              categoryName={p.categoryName}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                              iconClassName="w-10 h-10"
-                            />
-                            {p.hasNearExpiryBatch && (
-                              <span
-                                className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-amber-50/95 border border-amber-200 text-amber-800 text-[10px] font-bold shadow-xs"
-                                title="Ưu đãi xả kho cận date"
-                              >
-                                Cận date
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-4 pb-0">
-                            <span className="text-[11px] font-medium text-slate-400">{p.categoryName}</span>
-                            <h4 className="font-bold text-slate-900 text-sm leading-snug mt-0.5 line-clamp-2 min-h-[2.5rem]">
-                              {p.name}
-                            </h4>
-                            <p className="text-xs text-slate-400 mt-1">
-                              Còn {p.totalStock} {p.unit}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="p-4 pt-3 mt-3 border-t border-slate-100 flex items-center justify-between">
-                          <span className="font-extrabold text-base text-slate-900">{formatVnd(p.effectivePrice)}</span>
-                          <motion.button
-                            whileTap={{ scale: 0.92 }}
-                            disabled={p.totalStock <= 0}
-                            onClick={() =>
-                              addToCart({
-                                productId: p.productId,
-                                name: p.name,
-                                unit: p.unit,
-                                price: p.effectivePrice,
-                                stock: p.totalStock,
-                                imageUrl: p.imageUrl,
-                                categoryName: p.categoryName,
-                              })
-                            }
-                            className="px-3.5 py-1.5 rounded-full bg-slate-900 hover:bg-rose-600 text-white text-xs font-semibold transition disabled:opacity-30 cursor-pointer"
-                          >
-                            + Thêm
-                          </motion.button>
-                        </div>
-                      </motion.div>
+                        product={p}
+                        priority={currentPage === 1 && idx < 4}
+                        onAdd={addToCart}
+                      />
                     ))}
                   </div>
                 )}
@@ -1098,7 +1213,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   <div className="pt-4 flex items-center justify-center gap-1.5">
                     <button
                       disabled={currentPage === 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      onClick={() => {
+                        setCurrentPage((p) => Math.max(1, p - 1));
+                        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
                       className="px-3.5 py-1.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:border-slate-900 disabled:opacity-40 cursor-pointer"
                     >
                       Trước
@@ -1106,7 +1224,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
                       <button
                         key={page}
-                        onClick={() => setCurrentPage(page)}
+                        onClick={() => {
+                          setCurrentPage(page);
+                          catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
                         className={`w-8 h-8 rounded-full text-xs font-semibold transition cursor-pointer ${
                           currentPage === page
                             ? 'bg-slate-900 text-white'
@@ -1118,7 +1239,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     ))}
                     <button
                       disabled={currentPage === totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      onClick={() => {
+                        setCurrentPage((p) => Math.min(totalPages, p + 1));
+                        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
                       className="px-3.5 py-1.5 rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:border-slate-900 disabled:opacity-40 cursor-pointer"
                     >
                       Sau
@@ -1126,45 +1250,42 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   </div>
                 )}
               </section>
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 1B: GOOGLE MAPS BRANCH LOCATOR */}
           {tab === 'map' && (
-            <motion.div
-              key="tab-map"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-            >
-              <CustomerBranchMap
-                branches={branches}
-                activeBranchId={branchId}
-                initialFocusBranchId={mapFocusBranchId}
-                onSelectBranch={(nextBranchId) => {
-                  if (nextBranchId !== branchId) {
-                    setBranchId(nextBranchId);
-                    setCart([]);
-                    setVoucherCode('');
-                    setVoucherPickerOpen(false);
-                  }
-                  const chosen = branches.find((b) => b.id === nextBranchId);
-                  showToast(`Đã chọn ${chosen?.name || 'chi nhánh'}`);
-                  setTab('shop');
-                }}
-              />
-            </motion.div>
+            <div key="tab-map" className="animate-tab-in">
+              <Suspense
+                fallback={
+                  <div className="bg-white rounded-3xl border border-slate-200/80 p-16 text-center text-xs text-slate-400">
+                    Đang tải bản đồ chi nhánh...
+                  </div>
+                }
+              >
+                <CustomerBranchMap
+                  branches={branches}
+                  activeBranchId={branchId}
+                  initialFocusBranchId={mapFocusBranchId}
+                  onSelectBranch={(nextBranchId) => {
+                    if (nextBranchId !== branchId) {
+                      setBranchId(nextBranchId);
+                      setCart([]);
+                      setVoucherCode('');
+                      setVoucherPickerOpen(false);
+                    }
+                    const chosen = branches.find((b) => b.id === nextBranchId);
+                    showToast(`Đã chọn ${chosen?.name || 'chi nhánh'}`);
+                    setTab('shop');
+                  }}
+                />
+              </Suspense>
+            </div>
           )}
 
           {/* TAB 2: AI SHOPPING AGENT + QUICK MEAL FORM */}
           {tab === 'ai' && (
-            <motion.div
-              key="tab-ai"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="space-y-5"
-            >
+            <div key="tab-ai" className="animate-tab-in space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-xl font-extrabold text-slate-900">AI Trợ lý mua sắm WinMart</h2>
@@ -1303,14 +1424,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                                   )}
                                 </div>
 
-                                <motion.button
-                                  whileHover={{ scale: 1.02 }}
-                                  whileTap={{ scale: 0.97 }}
+                                <button
+                                  type="button"
                                   onClick={() => handleApplyCartProposal(msg.cartProposal!)}
-                                  className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md shadow-rose-600/20 cursor-pointer"
+                                  className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md shadow-rose-600/20 transition-transform duration-150 active:scale-95 cursor-pointer"
                                 >
                                   Áp dụng giỏ hàng & mã giảm giá
-                                </motion.button>
+                                </button>
                               </div>
                             </div>
                           )}
@@ -1338,15 +1458,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                       placeholder="Nhập nhu cầu đi chợ (VD: Lẩu cuối tuần 4 người 300k, tìm đồ cận date...)"
                       className="flex-1 h-11 px-4 rounded-full bg-white border border-slate-200 text-sm outline-none focus:border-slate-900"
                     />
-                    <motion.button
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.97 }}
+                    <button
                       type="submit"
                       disabled={loadingChat || !chatInput.trim()}
-                      className="h-11 px-6 rounded-full bg-slate-900 hover:bg-rose-600 text-white text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                      className="h-11 px-6 rounded-full bg-slate-900 hover:bg-rose-600 text-white text-xs font-bold transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-40"
                     >
                       Gửi
-                    </motion.button>
+                    </button>
                   </form>
                 </div>
               ) : (
@@ -1415,15 +1533,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                       />
                     </div>
 
-                    <motion.button
-                      whileHover={{ scale: 1.01 }}
-                      whileTap={{ scale: 0.98 }}
+                    <button
                       type="submit"
                       disabled={loadingMeal}
-                      className="w-full py-3 rounded-xl bg-slate-900 hover:bg-rose-600 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
+                      className="w-full py-3 rounded-xl bg-slate-900 hover:bg-rose-600 text-white font-semibold text-sm transition-all duration-150 active:scale-98 cursor-pointer disabled:opacity-50"
                     >
                       {loadingMeal ? 'AI đang thiết kế thực đơn...' : 'Tạo thực đơn thông minh'}
-                    </motion.button>
+                    </button>
                   </form>
 
                   <div className="lg:col-span-7">
@@ -1469,32 +1585,25 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                             <p className="text-xs text-slate-400">Tổng dự kiến</p>
                             <p className="text-2xl font-extrabold text-slate-900">{formatVnd(mealPlan.estimatedCost)}</p>
                           </div>
-                          <motion.button
-                            whileHover={{ scale: 1.02 }}
-                            whileTap={{ scale: 0.97 }}
+                          <button
+                            type="button"
                             onClick={handleAddMealPlanToCart}
-                            className="px-6 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-lg shadow-rose-600/25 cursor-pointer"
+                            className="px-6 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-lg shadow-rose-600/25 transition-transform duration-150 active:scale-95 cursor-pointer"
                           >
                             Thêm tất cả vào giỏ (1 chạm)
-                          </motion.button>
+                          </button>
                         </div>
                       </motion.div>
                     )}
                   </div>
                 </div>
               )}
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 3: CART */}
           {tab === 'cart' && (
-            <motion.div
-              key="tab-cart"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6"
-            >
+            <div key="tab-cart" className="animate-tab-in grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-7 space-y-5">
                 <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm">
                   <h2 className="font-bold text-lg text-slate-900 mb-4">Giỏ hàng</h2>
@@ -1891,28 +2000,21 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   </div>
                 </div>
 
-                <motion.button
-                  whileHover={{ scale: 1.01 }}
-                  whileTap={{ scale: 0.98 }}
+                <button
+                  type="button"
                   onClick={openCheckoutModal}
                   disabled={cart.length === 0}
-                  className="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-rose-600 text-white font-bold text-sm transition cursor-pointer disabled:opacity-40"
+                  className="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-rose-600 text-white font-bold text-sm transition-all duration-150 active:scale-98 cursor-pointer disabled:opacity-40"
                 >
                   {user ? 'Tiến hành thanh toán' : 'Đăng nhập để đặt hàng'}
-                </motion.button>
+                </button>
               </div>
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 4: ORDER HISTORY */}
           {tab === 'member' && user && (
-            <motion.div
-              key="tab-member"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="space-y-4"
-            >
+            <div key="tab-member" className="animate-tab-in space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-baseline gap-3">
                   <h2 className="text-xl font-extrabold text-slate-900">Lịch sử đơn hàng O2O</h2>
@@ -1963,18 +2065,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   ))}
                 </div>
               )}
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 5: PERSONAL ACCOUNT & LOYALTY POINTS */}
           {tab === 'profile' && user && (
-            <motion.div
-              key="tab-profile"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6"
-            >
+            <div key="tab-profile" className="animate-tab-in grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left Column: Loyalty Points, Tier Progress, Member QR & Point History */}
               <div className="lg:col-span-5 space-y-5">
                 <div className="relative rounded-3xl overflow-hidden text-white p-7 shadow-2xl">
@@ -2240,9 +2336,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   </form>
                 </div>
               </div>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
       </main>
 
       {/* Editorial Footer */}
@@ -2502,10 +2597,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                 </div>
 
                 {paymentMethod === 3 && (
-                  <VietQrPaymentCard
-                    amount={finalTotal}
-                    transferNote={paymentRefCode}
-                  />
+                  <Suspense fallback={<div className="p-4 text-center text-xs text-slate-400">Đang tạo mã VietQR...</div>}>
+                    <VietQrPaymentCard
+                      amount={finalTotal}
+                      transferNote={paymentRefCode}
+                    />
+                  </Suspense>
                 )}
               </div>
 
@@ -2671,14 +2768,16 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
       </AnimatePresence>
 
       {showAuth && (
-        <CustomerAuthModal
-          onClose={() => setShowAuth(false)}
-          onSuccess={(u, msg) => {
-            onAuthChange(u);
-            setShowAuth(false);
-            if (msg) showToast(msg);
-          }}
-        />
+        <Suspense fallback={null}>
+          <CustomerAuthModal
+            onClose={() => setShowAuth(false)}
+            onSuccess={(u, msg) => {
+              onAuthChange(u);
+              setShowAuth(false);
+              if (msg) showToast(msg);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

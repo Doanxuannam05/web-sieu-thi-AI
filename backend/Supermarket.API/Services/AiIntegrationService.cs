@@ -53,6 +53,7 @@ public class AiIntegrationService : IAiIntegrationService
 
         // Fetch recent order baskets for Apriori training/inference
         var historicalBaskets = await _context.Orders
+            .AsNoTracking()
             .Where(o => o.Status != OrderStatus.Cancelled)
             .OrderByDescending(o => o.CreatedAt)
             .Take(200)
@@ -79,10 +80,11 @@ public class AiIntegrationService : IAiIntegrationService
 
         try
         {
-            var resp = await _httpClient.PostAsJsonAsync("/recommend", payload);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            var resp = await _httpClient.PostAsJsonAsync("/recommend", payload, cts.Token);
             if (resp.IsSuccessStatusCode)
             {
-                var aiResult = await resp.Content.ReadFromJsonAsync<AiRecommendResponse>();
+                var aiResult = await resp.Content.ReadFromJsonAsync<AiRecommendResponse>(cancellationToken: cts.Token);
                 if (aiResult != null) return aiResult;
             }
         }
@@ -181,15 +183,18 @@ public class AiIntegrationService : IAiIntegrationService
     private async Task<List<BranchProductStockDto>> GetBranchInStockCatalogAsync(int branchId, DateTime now)
     {
         var products = await _context.Products
+            .AsNoTracking()
             .Include(p => p.Category)
             .Where(p => p.IsActive)
             .ToListAsync();
 
         var branchProducts = await _context.BranchProducts
+            .AsNoTracking()
             .Where(bp => bp.BranchId == branchId)
             .ToDictionaryAsync(bp => bp.ProductId);
 
         var stockByProduct = await _context.InventoryBatches
+            .AsNoTracking()
             .Where(b => b.BranchId == branchId && b.QuantityRemaining > 0 && b.ExpiryDate > now)
             .GroupBy(b => b.ProductId)
             .Select(g => new

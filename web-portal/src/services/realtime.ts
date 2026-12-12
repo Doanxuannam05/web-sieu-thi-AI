@@ -84,7 +84,7 @@ export function createRealtimeConnection(options: RealtimeOptions): () => void {
     options.onStatusChange?.(false);
   });
 
-  // Defer start slightly so React StrictMode double-mount and fast route switches cancel before negotiation
+  // Defer start slightly so initial critical catalog/branch API requests complete first
   const startTimer = window.setTimeout(() => {
     if (disposed) return;
     startPromise = connection
@@ -100,7 +100,7 @@ export function createRealtimeConnection(options: RealtimeOptions): () => void {
       .catch(() => {
         options.onStatusChange?.(false);
       });
-  }, 80);
+  }, 1200);
 
   return () => {
     disposed = true;
