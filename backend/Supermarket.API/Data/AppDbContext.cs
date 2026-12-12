@@ -24,6 +24,7 @@ public class AppDbContext : DbContext
     public DbSet<Voucher> Vouchers => Set<Voucher>();
     public DbSet<CustomerLoyalty> CustomerLoyalties => Set<CustomerLoyalty>();
     public DbSet<PointTransaction> PointTransactions => Set<PointTransaction>();
+    public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -302,5 +303,14 @@ public class AppDbContext : DbContext
             .WithMany()
             .HasForeignKey(pt => pt.OrderId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<UserNotification>()
+            .HasIndex(n => new { n.TargetPhone, n.CreatedAt });
+
+        modelBuilder.Entity<UserNotification>()
+            .HasIndex(n => new { n.TargetBranchId, n.CreatedAt });
+
+        modelBuilder.Entity<UserNotification>()
+            .HasIndex(n => new { n.TargetAudience, n.CreatedAt });
     }
 }

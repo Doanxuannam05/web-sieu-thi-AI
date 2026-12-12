@@ -19,12 +19,14 @@ export interface LoyaltyRealtimePayload {
 export interface RealtimeOptions {
   phoneNumber?: string | null;
   branchId?: number | null;
+  role?: string | null;
   isAdmin?: boolean;
   onLoyaltyUpdated?: (payload: LoyaltyRealtimePayload) => void;
   onOrderCreated?: (order: any) => void;
   onOrderStatusUpdated?: (order: any) => void;
   onStockUpdated?: (payload: { branchId: number; orderCode: string }) => void;
   onReceiptUpdated?: (payload: any) => void;
+  onPushNotification?: (payload: any) => void;
   onStatusChange?: (connected: boolean) => void;
 }
 
@@ -53,6 +55,9 @@ export function createRealtimeConnection(options: RealtimeOptions): () => void {
   if (options.onReceiptUpdated) {
     connection.on('ReceiptUpdated', options.onReceiptUpdated);
   }
+  if (options.onPushNotification) {
+    connection.on('PushNotification', options.onPushNotification);
+  }
 
   const joinGroups = async () => {
     if (disposed) return;
@@ -62,6 +67,9 @@ export function createRealtimeConnection(options: RealtimeOptions): () => void {
       }
       if (options.branchId) {
         await connection.invoke('JoinBranchGroup', options.branchId);
+      }
+      if (options.role) {
+        await connection.invoke('JoinRoleGroup', options.role);
       }
       if (options.isAdmin) {
         await connection.invoke('JoinAdminGroup');

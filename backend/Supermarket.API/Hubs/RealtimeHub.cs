@@ -26,6 +26,12 @@ public static class PhoneNormalizer
 
 public class RealtimeHub : Hub
 {
+    public override async Task OnConnectedAsync()
+    {
+        await Groups.AddToGroupAsync(Context.ConnectionId, "all");
+        await base.OnConnectedAsync();
+    }
+
     public async Task JoinPhoneGroup(string phoneNumber)
     {
         var normalized = PhoneNormalizer.Normalize(phoneNumber);
@@ -57,5 +63,17 @@ public class RealtimeHub : Hub
     public async Task JoinAdminGroup()
     {
         await Groups.AddToGroupAsync(Context.ConnectionId, "admin");
+    }
+
+    public async Task JoinRoleGroup(string role)
+    {
+        var clean = (role ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(clean)) return;
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"role:{clean}");
+        if (clean is "Admin" or "StoreManager" or "Staff")
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, "role:Internal");
+        }
     }
 }

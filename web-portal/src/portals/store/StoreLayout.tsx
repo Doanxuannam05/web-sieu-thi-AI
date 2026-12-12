@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { clearAuthSession, UserProfile } from '../../store/authStore';
+import { NotificationBell } from '../../components/NotificationBell';
 
 interface StoreLayoutProps {
   user: UserProfile;
@@ -79,6 +80,13 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
             </div>
 
             <div className="flex items-center gap-3.5">
+              <NotificationBell
+                phoneNumber={user.phoneNumber}
+                branchId={user.branchId}
+                role={user.role}
+                canBroadcast={user.role === 'StoreManager'}
+                manageRealtime={true}
+              />
               <span className="hidden sm:inline text-xs font-medium text-zinc-600">
                 {user.fullName}
               </span>

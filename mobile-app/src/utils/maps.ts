@@ -31,6 +31,19 @@ export function buildGoogleMapCoordsEmbedUrl(lat: number, lng: number): string {
   return `https://maps.google.com/maps?q=${lat},${lng}&hl=vi&z=16&output=embed`;
 }
 
+export function buildGoogleMapUserLocationEmbedUrl(lat: number, lng: number): string {
+  return `https://maps.google.com/maps?q=${lat},${lng}&hl=vi&z=17&output=embed`;
+}
+
+export function buildGoogleMapRouteEmbedUrl(
+  originLat: number,
+  originLng: number,
+  destLat: number,
+  destLng: number
+): string {
+  return `https://maps.google.com/maps?saddr=${originLat},${originLng}&daddr=${destLat},${destLng}&hl=vi&output=embed`;
+}
+
 export function buildGoogleMapAddressEmbedUrl(address: string): string {
   return `https://maps.google.com/maps?q=${encodeURIComponent(address)}&hl=vi&z=16&output=embed`;
 }

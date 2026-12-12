@@ -19,6 +19,8 @@ import { COLORS, RADIUS, SHADOWS } from '../theme/tokens';
 import { BranchDto } from '../types/models';
 import {
   buildGoogleMapCoordsEmbedUrl,
+  buildGoogleMapRouteEmbedUrl,
+  buildGoogleMapUserLocationEmbedUrl,
   buildGoogleMapsDirectionsUrl,
   calcDistanceKm,
   estimateTravelMinutes,
@@ -43,14 +45,23 @@ export const BranchMapModal: React.FC<BranchMapModalProps> = ({
   const [focusedBranchId, setFocusedBranchId] = useState<number>(
     initialBranchId || branchId || branches[0]?.id || 1
   );
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number; accuracy?: number } | null>(
     null
   );
+  const [userAddress, setUserAddress] = useState<string>('');
+  const [mapMode, setMapMode] = useState<'route' | 'me' | 'branch'>('branch');
   const [locating, setLocating] = useState(false);
 
   useEffect(() => {
     if (visible) {
       setFocusedBranchId(initialBranchId || branchId || branches[0]?.id || 1);
+      Location.getForegroundPermissionsAsync()
+        .then((perm) => {
+          if (perm.status === 'granted' && !userLocation) {
+            handleFindNearest(true);
+          }
+        })
+        .catch(() => {});
     }
   }, [visible, initialBranchId, branchId, branches]);
 
@@ -77,40 +88,90 @@ export const BranchMapModal: React.FC<BranchMapModalProps> = ({
     enrichedBranches[0] ||
     null;
 
-  const handleFindNearest = async () => {
+  const applyCoords = async (coords: { lat: number; lng: number; accuracy?: number }, silent: boolean) => {
+    setUserLocation(coords);
+    setMapMode('route');
+
+    if (branches.length > 0) {
+      const closest = [...branches].sort(
+        (a, b) =>
+          calcDistanceKm(coords.lat, coords.lng, a.latitude, a.longitude) -
+          calcDistanceKm(coords.lat, coords.lng, b.latitude, b.longitude)
+      )[0];
+      if (closest) {
+        setFocusedBranchId(closest.id);
+        if (!silent) showToast(`Gần nhất: ${closest.name}`, 'info');
+      }
+    }
+
+    try {
+      const places = await Location.reverseGeocodeAsync({
+        latitude: coords.lat,
+        longitude: coords.lng,
+      });
+      if (places && places[0]) {
+        const p = places[0];
+        const parts = [p.streetNumber, p.street, p.district || p.subregion, p.city]
+          .filter(Boolean)
+          .join(', ');
+        if (parts) setUserAddress(parts);
+      }
+    } catch {
+      // Ignore reverse geocode failures
+    }
+  };
+
+  const handleFindNearest = async (silent = false) => {
     setLocating(true);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Cần quyền vị trí',
-          'Vui lòng cấp quyền vị trí để tìm siêu thị WinMart gần bạn nhất.'
-        );
+        if (!silent) {
+          Alert.alert(
+            'Cần quyền vị trí',
+            'Vui lòng cấp quyền vị trí để tìm siêu thị WinMart gần bạn nhất.'
+          );
+        }
         return;
       }
 
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      setUserLocation(coords);
-
-      if (branches.length > 0) {
-        const closest = [...branches].sort(
-          (a, b) =>
-            calcDistanceKm(coords.lat, coords.lng, a.latitude, a.longitude) -
-            calcDistanceKm(coords.lat, coords.lng, b.latitude, b.longitude)
-        )[0];
-        if (closest) {
-          setFocusedBranchId(closest.id);
-          showToast(`Gần nhất: ${closest.name}`, 'info');
-        }
+      const lastKnown = await Location.getLastKnownPositionAsync();
+      if (lastKnown?.coords) {
+        await applyCoords(
+          {
+            lat: lastKnown.coords.latitude,
+            lng: lastKnown.coords.longitude,
+            accuracy: lastKnown.coords.accuracy ?? undefined,
+          },
+          true
+        );
       }
-    } catch {
-      Alert.alert(
-        'Không lấy được GPS',
-        'Vui lòng bật dịch vụ định vị và thử lại.'
+
+      let pos;
+      try {
+        pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
+      } catch {
+        pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+      }
+      await applyCoords(
+        {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy ?? undefined,
+        },
+        silent
       );
+    } catch {
+      if (!silent) {
+        Alert.alert(
+          'Không lấy được GPS',
+          'Vui lòng bật dịch vụ định vị và thử lại.'
+        );
+      }
     } finally {
       setLocating(false);
     }
@@ -163,7 +224,7 @@ export const BranchMapModal: React.FC<BranchMapModalProps> = ({
             <View style={styles.headerActions}>
               <TouchableOpacity
                 style={styles.gpsBtn}
-                onPress={handleFindNearest}
+                onPress={() => handleFindNearest(false)}
                 disabled={locating}
               >
                 {locating ? (
@@ -171,7 +232,7 @@ export const BranchMapModal: React.FC<BranchMapModalProps> = ({
                 ) : (
                   <>
                     <Ionicons name="locate" size={14} color="#FFFFFF" />
-                    <Text style={styles.gpsBtnText}>Gần nhất</Text>
+                    <Text style={styles.gpsBtnText}>Vị trí của tôi</Text>
                   </>
                 )}
               </TouchableOpacity>
@@ -189,12 +250,61 @@ export const BranchMapModal: React.FC<BranchMapModalProps> = ({
             { paddingBottom: Math.max(insets.bottom + 20, 28) },
           ]}
         >
+          {userLocation && (
+            <View style={styles.locationBanner}>
+              <View style={styles.locationInfoRow}>
+                <View style={styles.liveDot} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.locationTitle} numberOfLines={2}>
+                    Vị trí: {userAddress || `${userLocation.lat.toFixed(5)}, ${userLocation.lng.toFixed(5)}`}
+                  </Text>
+                  <Text style={styles.locationCoords}>
+                    {userLocation.lat.toFixed(5)}, {userLocation.lng.toFixed(5)}
+                    {userLocation.accuracy ? ` • ±${Math.round(userLocation.accuracy)}m` : ''}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.modeRow}>
+                {(
+                  [
+                    { key: 'route', label: 'Lộ trình từ tôi' },
+                    { key: 'me', label: 'Vị trí của tôi' },
+                    { key: 'branch', label: 'Chi nhánh' },
+                  ] as const
+                ).map((m) => (
+                  <TouchableOpacity
+                    key={m.key}
+                    onPress={() => setMapMode(m.key)}
+                    style={[styles.modePill, mapMode === m.key && styles.modePillActive]}
+                  >
+                    <Text
+                      style={[styles.modePillText, mapMode === m.key && styles.modePillTextActive]}
+                    >
+                      {m.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )}
+
           {focusedBranch && (
             <GoogleMapEmbed
-              embedUrl={buildGoogleMapCoordsEmbedUrl(
-                focusedBranch.latitude,
-                focusedBranch.longitude
-              )}
+              embedUrl={
+                userLocation && mapMode === 'me'
+                  ? buildGoogleMapUserLocationEmbedUrl(userLocation.lat, userLocation.lng)
+                  : userLocation && mapMode === 'route'
+                  ? buildGoogleMapRouteEmbedUrl(
+                      userLocation.lat,
+                      userLocation.lng,
+                      focusedBranch.latitude,
+                      focusedBranch.longitude
+                    )
+                  : buildGoogleMapCoordsEmbedUrl(
+                      focusedBranch.latitude,
+                      focusedBranch.longitude
+                    )
+              }
               externalUrl={buildGoogleMapsDirectionsUrl(
                 focusedBranch.latitude,
                 focusedBranch.longitude,
@@ -481,5 +591,59 @@ const styles = StyleSheet.create({
     color: COLORS.ink500,
     paddingVertical: 24,
     fontSize: 13,
+  },
+  locationBanner: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderWidth: 1,
+    borderColor: COLORS.emeraldBorder,
+    borderRadius: RADIUS.lg,
+    padding: 12,
+    gap: 10,
+  },
+  locationInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  liveDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 999,
+    backgroundColor: COLORS.emerald,
+  },
+  locationTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#064E3B',
+  },
+  locationCoords: {
+    fontSize: 11,
+    color: '#047857',
+    marginTop: 2,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  modePill: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLORS.emeraldBorder,
+    alignItems: 'center',
+  },
+  modePillActive: {
+    backgroundColor: COLORS.ink900,
+    borderColor: COLORS.ink900,
+  },
+  modePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.ink700,
+  },
+  modePillTextActive: {
+    color: '#FFFFFF',
   },
 });

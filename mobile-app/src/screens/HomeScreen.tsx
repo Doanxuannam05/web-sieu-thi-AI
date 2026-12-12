@@ -20,6 +20,7 @@ import { AiRecommendedItemDto, BranchProductStockDto } from '../types/models';
 import { ProductVisual } from '../components/ProductVisual';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import { BranchMapModal } from '../components/BranchMapModal';
+import { NotificationsModal } from '../components/NotificationsModal';
 
 export const HomeScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -48,6 +49,25 @@ export const HomeScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [detailProduct, setDetailProduct] = useState<BranchProductStockDto | null>(null);
   const [mapModalVisible, setMapModalVisible] = useState(false);
+  const [notifModalVisible, setNotifModalVisible] = useState(false);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+
+  useEffect(() => {
+    api
+      .get<Array<{ isRead: boolean }>>('/notifications', {
+        params: {
+          phone: user?.phoneNumber || undefined,
+          branchId: branchId || undefined,
+          role: user?.role || 'Customer',
+          take: 25,
+        },
+      })
+      .then((res) => {
+        const count = Array.isArray(res.data) ? res.data.filter((n) => !n.isRead).length : 0;
+        setUnreadNotifCount(count);
+      })
+      .catch(() => {});
+  }, [user?.phoneNumber, user?.role, branchId]);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -352,6 +372,21 @@ export const HomeScreen: React.FC = () => {
 
           <View style={styles.topActions}>
             <TouchableOpacity
+              onPress={() => setNotifModalVisible(true)}
+              style={styles.iconCircle}
+              accessibilityLabel="Thông báo đẩy"
+            >
+              <Ionicons name="notifications-outline" size={17} color={COLORS.ink800} />
+              {unreadNotifCount > 0 && (
+                <View style={styles.notifBadge}>
+                  <Text style={styles.notifBadgeText}>
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
               onPress={() => setMapModalVisible(true)}
               style={styles.iconCircle}
               accessibilityLabel="Bản đồ chi nhánh"
@@ -555,6 +590,12 @@ export const HomeScreen: React.FC = () => {
         visible={mapModalVisible}
         onClose={() => setMapModalVisible(false)}
       />
+
+      <NotificationsModal
+        visible={notifModalVisible}
+        onClose={() => setNotifModalVisible(false)}
+        onUnreadCountChange={setUnreadNotifCount}
+      />
     </View>
   );
 };
@@ -622,6 +663,24 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceSoft,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  notifBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    minWidth: 15,
+    height: 15,
+    paddingHorizontal: 3,
+    borderRadius: 999,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
   },
   userPill: {
     flexDirection: 'row',

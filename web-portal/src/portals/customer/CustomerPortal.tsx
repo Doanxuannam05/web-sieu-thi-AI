@@ -22,9 +22,11 @@ import {
   ExternalLink,
   AlertCircle,
   RefreshCw,
+  LocateFixed,
 } from 'lucide-react';
 import { api, formatDate, formatVnd } from '../../services/api';
 import { createRealtimeConnection } from '../../services/realtime';
+import { dispatchIncomingPushEvent } from '../../services/notifications';
 import {
   clearAuthSession,
   getAccessToken,
@@ -33,13 +35,17 @@ import {
   UserProfile,
 } from '../../store/authStore';
 import { LuxuryBackdrop } from '../../components/LuxuryBackdrop';
+import { NotificationBell } from '../../components/NotificationBell';
 import { ProductImage } from '../../components/ProductImage';
 import { ProductCardSkeleton, ShopProductCard } from './ShopProductCard';
 import {
   buildGoogleMapAddressEmbedUrl,
   buildGoogleMapCoordsEmbedUrl,
+  buildGoogleMapUserLocationEmbedUrl,
   buildGoogleMapsDirectionsUrl,
   buildGoogleMapsSearchUrl,
+  getBrowserCurrentLocation,
+  reverseGeocodeCoords,
 } from '../../utils/maps';
 
 const CustomerAuthModal = lazy(() =>
@@ -107,6 +113,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   const [tab, setTab] = useState<'shop' | 'map' | 'ai' | 'cart' | 'member' | 'profile'>('shop');
   const [mapFocusBranchId, setMapFocusBranchId] = useState<number | null>(null);
   const [showDeliveryMapPreview, setShowDeliveryMapPreview] = useState(false);
+  const [locatingDelivery, setLocatingDelivery] = useState(false);
+  const [deliveryCoords, setDeliveryCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [showAuth, setShowAuth] = useState(false);
   const [branches, setBranches] = useState<any[]>(() => readSwrCache<any[]>('branches') || []);
   const [categories, setCategories] = useState<any[]>(() => readSwrCache<any[]>('categories') || []);
@@ -467,7 +475,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
     const disconnect = createRealtimeConnection({
       phoneNumber: user?.phoneNumber,
       branchId,
+      role: user?.role || 'Customer',
       onStatusChange: setRealtimeConnected,
+      onPushNotification: (notif) => {
+        dispatchIncomingPushEvent(notif);
+      },
       onLoyaltyUpdated: (payload) => {
         setLoyalty((prev: any) => ({
           ...(prev || {}),
@@ -938,8 +950,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             })}
           </nav>
 
-          {/* Right User (Opens Personal Profile & Loyalty) */}
+          {/* Right User (Opens Personal Profile & Loyalty) + Push Notification Bell */}
           <div className="flex items-center gap-2 shrink-0">
+            <NotificationBell
+              phoneNumber={user?.phoneNumber}
+              branchId={branchId}
+              role={user?.role || 'Customer'}
+              manageRealtime={false}
+              onNotificationToast={showToast}
+            />
             {user ? (
               <button
                 onClick={() => setTab('profile')}
@@ -2475,7 +2494,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                         <label className="block text-xs font-medium text-slate-600 mb-1">Số nhà, tên đường</label>
                         <input
                           value={address}
-                          onChange={(e) => setAddress(e.target.value)}
+                          onChange={(e) => {
+                            setAddress(e.target.value);
+                            setDeliveryCoords(null);
+                          }}
                           placeholder="45 Bạch Đằng..."
                           className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-slate-900"
                           required
@@ -2484,22 +2506,75 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowDeliveryMapPreview((v) => !v)}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
-                      >
-                        <MapIcon className="w-3.5 h-3.5" />
-                        <span>
-                          {showDeliveryMapPreview
-                            ? 'Ẩn bản đồ vị trí giao'
-                            : 'Xem vị trí giao trên Google Maps'}
-                        </span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={locatingDelivery}
+                          onClick={async () => {
+                            setLocatingDelivery(true);
+                            try {
+                              const coords = await getBrowserCurrentLocation();
+                              setDeliveryCoords({ lat: coords.lat, lng: coords.lng });
+                              setShowDeliveryMapPreview(true);
+                              const place = await reverseGeocodeCoords(coords.lat, coords.lng);
+                              if (place?.shortAddress) {
+                                setAddress(place.shortAddress);
+                              } else {
+                                setAddress(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+                              }
+                              if (place?.district) {
+                                const dnDistricts = [
+                                  'Quận Hải Châu, TP. Đà Nẵng',
+                                  'Quận Sơn Trà, TP. Đà Nẵng',
+                                  'Quận Thanh Khê, TP. Đà Nẵng',
+                                  'Quận Ngũ Hành Sơn, TP. Đà Nẵng',
+                                  'Quận Cẩm Lệ, TP. Đà Nẵng',
+                                  'Quận Liên Chiểu, TP. Đà Nẵng',
+                                ];
+                                const normalized = normalizeSearchText(place.district);
+                                const matched = dnDistricts.find((d) =>
+                                  normalized.includes(
+                                    normalizeSearchText(d.replace('Quận ', '').replace(', TP. Đà Nẵng', ''))
+                                  )
+                                );
+                                if (matched) setDistrict(matched);
+                              }
+                              showToast('Đã lấy vị trí GPS hiện tại của bạn');
+                            } catch {
+                              alert(
+                                'Không đọc được vị trí hiện tại. Vui lòng cấp quyền Vị trí trên trình duyệt và thử lại.'
+                              );
+                            } finally {
+                              setLocatingDelivery(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <LocateFixed className="w-3.5 h-3.5" />
+                          <span>{locatingDelivery ? 'Đang đọc GPS...' : 'Lấy vị trí hiện tại'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowDeliveryMapPreview((v) => !v)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
+                        >
+                          <MapIcon className="w-3.5 h-3.5" />
+                          <span>
+                            {showDeliveryMapPreview
+                              ? 'Ẩn bản đồ vị trí giao'
+                              : 'Xem vị trí giao trên Google Maps'}
+                          </span>
+                        </button>
+                      </div>
 
                       {address.trim() && (
                         <a
-                          href={buildGoogleMapsSearchUrl(`${address.trim()}, ${district}`)}
+                          href={
+                            deliveryCoords
+                              ? buildGoogleMapsSearchUrl(`${deliveryCoords.lat},${deliveryCoords.lng}`)
+                              : buildGoogleMapsSearchUrl(`${address.trim()}, ${district}`)
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-950"
@@ -2510,11 +2585,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                       )}
                     </div>
 
-                    {showDeliveryMapPreview && address.trim() && (
+                    {showDeliveryMapPreview && (deliveryCoords || address.trim()) && (
                       <div className="h-[200px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100">
                         <iframe
                           title="Google Maps - Địa chỉ giao hàng"
-                          src={buildGoogleMapAddressEmbedUrl(`${address.trim()}, ${district}`)}
+                          src={
+                            deliveryCoords
+                              ? buildGoogleMapUserLocationEmbedUrl(deliveryCoords.lat, deliveryCoords.lng)
+                              : buildGoogleMapAddressEmbedUrl(`${address.trim()}, ${district}`)
+                          }
                           className="w-full h-full border-0"
                           loading="lazy"
                           referrerPolicy="no-referrer-when-downgrade"

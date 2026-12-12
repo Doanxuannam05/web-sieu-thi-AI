@@ -23,17 +23,20 @@ public class OrderService : IOrderService
     private readonly IUnitOfWork _uow;
     private readonly IInventoryService _inventoryService;
     private readonly IHubContext<RealtimeHub> _hubContext;
+    private readonly INotificationService _notificationService;
 
     public OrderService(
         AppDbContext context,
         IUnitOfWork uow,
         IInventoryService inventoryService,
-        IHubContext<RealtimeHub> hubContext)
+        IHubContext<RealtimeHub> hubContext,
+        INotificationService notificationService)
     {
         _context = context;
         _uow = uow;
         _inventoryService = inventoryService;
         _hubContext = hubContext;
+        _notificationService = notificationService;
     }
 
     public async Task<OrderDto> CreateOrderAsync(CreateOrderRequest request, int? actorUserId, UserRole actorRole)
@@ -558,6 +561,41 @@ public class OrderService : IOrderService
                     await _hubContext.Clients.Group($"phone:{phone}").SendAsync("LoyaltyUpdated", payload);
                     await _hubContext.Clients.Group($"branch:{order.BranchId}").SendAsync("LoyaltyUpdated", payload);
                 }
+            }
+
+            if (isNewOrder && order.Channel == "Online")
+            {
+                await _notificationService.CreateAndPushAsync(
+                    $"Đơn Online mới {order.OrderCode}",
+                    $"Khách {order.CustomerPhone ?? "Online"} vừa đặt đơn trị giá {order.TotalAmount:N0}đ.",
+                    "Order",
+                    "Branch",
+                    null,
+                    order.BranchId,
+                    "/store/online-orders"
+                );
+            }
+
+            if (!string.IsNullOrEmpty(phone))
+            {
+                var customerTitle = isNewOrder
+                    ? $"Đặt đơn {order.OrderCode} thành công"
+                    : $"Cập nhật đơn {order.OrderCode}";
+                var customerBody = pointsDelta > 0
+                    ? $"Bạn vừa nhận +{pointsDelta} điểm thưởng từ đơn {order.OrderCode}."
+                    : isPaid
+                        ? $"Đơn hàng {order.OrderCode} ({order.TotalAmount:N0}đ) đã thanh toán thành công."
+                        : $"Đơn hàng {order.OrderCode} hiện ở trạng thái {order.Status}.";
+
+                await _notificationService.CreateAndPushAsync(
+                    customerTitle,
+                    customerBody,
+                    pointsDelta > 0 ? "Loyalty" : "Order",
+                    "Phone",
+                    phone,
+                    null,
+                    "/customer"
+                );
             }
         }
         catch
