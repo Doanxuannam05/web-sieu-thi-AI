@@ -880,9 +880,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   ];
 
   return (
-    <div className="min-h-screen bg-[#f8f9fb] flex flex-col overflow-x-hidden">
+    <div className="min-h-screen bg-[#f8f9fb] flex flex-col overflow-x-clip">
       {/* Minimalist Frosted Glass Header */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200/70">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200/70 shadow-[0_1px_12px_rgba(15,23,42,0.06)]">
         <div className="max-w-7xl mx-auto px-3.5 sm:px-5 h-14 md:h-16 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-4 min-w-0">
             <button onClick={() => setTab('shop')} className="flex items-center gap-2 cursor-pointer shrink-0">
@@ -1200,7 +1200,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
               )}
 
               {/* Grouped & Paginated Product Grid */}
-              <section ref={catalogSectionRef} className="space-y-4 scroll-mt-20">
+              <section ref={catalogSectionRef} className="space-y-4 scroll-mt-40 md:scroll-mt-20">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-slate-900">{activeCategoryName}</h3>
                   <span className="text-xs text-slate-400">

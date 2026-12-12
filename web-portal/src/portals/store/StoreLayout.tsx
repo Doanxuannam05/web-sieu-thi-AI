@@ -30,8 +30,8 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
   ].filter((item) => item.roles.includes(user.role));
 
   return (
-    <div className="min-h-screen bg-[#fafafa] text-zinc-950 flex flex-col">
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-zinc-200/80">
+    <div className="min-h-screen bg-[#fafafa] text-zinc-950 flex flex-col overflow-x-clip">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-zinc-200/80 shadow-[0_1px_12px_rgba(15,23,42,0.06)]">
         <div className="max-w-[1360px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
           <div className="flex items-center gap-8">
             <div className="flex items-baseline gap-2 shrink-0">
