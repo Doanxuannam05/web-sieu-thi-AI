@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { COLORS, RADIUS, SHADOWS } from '../theme/tokens';
+import { ForgotPasswordModal } from '../components/ForgotPasswordModal';
 
 type InternalRoleOption = 'Admin' | 'StoreManager' | 'Staff';
 
@@ -100,6 +101,7 @@ export const InternalAuthScreen: React.FC<InternalAuthScreenProps> = ({
   const [identifier, setIdentifier] = useState('0900000001');
   const [password, setPassword] = useState('123456');
   const [showPassword, setShowPassword] = useState(false);
+  const [forgotVisible, setForgotVisible] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const selectedBranch =
@@ -288,7 +290,14 @@ export const InternalAuthScreen: React.FC<InternalAuthScreenProps> = ({
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Mật khẩu</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.label}>Mật khẩu</Text>
+                <TouchableOpacity onPress={() => setForgotVisible(true)}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.ink900 }}>
+                    Quên mật khẩu?
+                  </Text>
+                </TouchableOpacity>
+              </View>
               <View style={styles.inputRow}>
                 <Ionicons name="lock-closed-outline" size={17} color={COLORS.ink400} />
                 <TextInput
@@ -395,6 +404,21 @@ export const InternalAuthScreen: React.FC<InternalAuthScreenProps> = ({
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      <ForgotPasswordModal
+        visible={forgotVisible}
+        initialIdentifier={identifier}
+        identifierLabel="Tên đăng nhập (.ql / .nv), SĐT hoặc Email"
+        identifierPlaceholder="VD: nam.ql hoặc 0900000001"
+        accentColor={COLORS.ink900}
+        onClose={() => setForgotVisible(false)}
+        onSuccess={(resetId) => {
+          setForgotVisible(false);
+          setIdentifier(resetId);
+          setPassword('');
+          showToast('Đặt lại mật khẩu thành công! Hãy đăng nhập lại.', 'success');
+        }}
+      />
     </KeyboardAvoidingView>
   );
 };

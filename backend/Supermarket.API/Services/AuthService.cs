@@ -1,4 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -23,6 +25,9 @@ public interface IAuthService
     Task<UserDto> UpdatePreferencesAsync(int userId, string preferenceTags);
     Task<UserDto> UpdateProfileAsync(int userId, UpdateProfileRequest request);
     Task ChangePasswordAsync(int userId, ChangePasswordRequest request);
+    Task<ForgotPasswordResponse> RequestPasswordResetAsync(ForgotPasswordRequest request);
+    Task ResetPasswordAsync(ResetPasswordRequest request);
+    Task AdminResetPasswordAsync(int userId, AdminResetPasswordRequest request);
     Task<UserDto> GetProfileAsync(int userId);
 }
 
@@ -30,11 +35,13 @@ public class AuthService : IAuthService
 {
     private readonly AppDbContext _context;
     private readonly IConfiguration _config;
+    private readonly ILogger<AuthService> _logger;
 
-    public AuthService(AppDbContext context, IConfiguration config)
+    public AuthService(AppDbContext context, IConfiguration config, ILogger<AuthService> logger)
     {
         _context = context;
         _config = config;
+        _logger = logger;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
@@ -380,6 +387,239 @@ public class AuthService : IAuthService
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword.Trim());
         await _context.SaveChangesAsync();
+    }
+
+    public async Task<ForgotPasswordResponse> RequestPasswordResetAsync(ForgotPasswordRequest request)
+    {
+        var rawId = (request.Identifier ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(rawId))
+            throw new ArgumentException("Vui lòng nhập số điện thoại, email hoặc tên đăng nhập.");
+
+        var user = await FindUserByIdentifierAsync(rawId)
+            ?? throw new KeyNotFoundException("Không tìm thấy tài khoản khớp với số điện thoại, email hoặc tên đăng nhập này.");
+
+        if (!user.IsActive)
+            throw new UnauthorizedAccessException("Tài khoản hiện đang bị khóa. Vui lòng liên hệ quản trị viên.");
+
+        var now = DateTime.UtcNow;
+        var activeTokens = await _context.PasswordResetTokens
+            .Where(t => t.UserId == user.Id && !t.IsUsed)
+            .ToListAsync();
+        foreach (var existing in activeTokens)
+        {
+            existing.IsUsed = true;
+            existing.UsedAt = now;
+        }
+
+        var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
+        var codeHash = ComputeOtpHash(user.Id, otp);
+
+        _context.PasswordResetTokens.Add(new PasswordResetToken
+        {
+            UserId = user.Id,
+            CodeHash = codeHash,
+            ExpiresAt = now.AddMinutes(10),
+            IsUsed = false,
+            FailedAttempts = 0,
+            CreatedAt = now
+        });
+
+        await _context.SaveChangesAsync();
+
+        var sentViaEmail = await TrySendResetEmailAsync(user, otp);
+        if (sentViaEmail && !string.IsNullOrWhiteSpace(user.Email))
+        {
+            var maskedEmail = MaskEmail(user.Email);
+            return new ForgotPasswordResponse(
+                $"Đã gửi mã OTP 6 chữ số tới email {maskedEmail}. Mã có hiệu lực trong 10 phút.",
+                maskedEmail,
+                600,
+                "email",
+                null
+            );
+        }
+
+        var maskedPhone = MaskPhone(user.PhoneNumber);
+        return new ForgotPasswordResponse(
+            $"Đã tạo mã OTP xác thực cho tài khoản {maskedPhone}. Mã có hiệu lực trong 10 phút.",
+            maskedPhone,
+            600,
+            "demo",
+            otp
+        );
+    }
+
+    public async Task ResetPasswordAsync(ResetPasswordRequest request)
+    {
+        var rawId = (request.Identifier ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(rawId))
+            throw new ArgumentException("Vui lòng nhập số điện thoại, email hoặc tên đăng nhập.");
+
+        var otpCode = (request.OtpCode ?? string.Empty).Trim();
+        if (otpCode.Length != 6 || !otpCode.All(char.IsDigit))
+            throw new ArgumentException("Mã xác nhận OTP phải gồm đúng 6 chữ số.");
+
+        var newPassword = (request.NewPassword ?? string.Empty).Trim();
+        if (newPassword.Length < 6)
+            throw new ArgumentException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+
+        var user = await FindUserByIdentifierAsync(rawId)
+            ?? throw new KeyNotFoundException("Không tìm thấy tài khoản.");
+
+        if (!user.IsActive)
+            throw new UnauthorizedAccessException("Tài khoản hiện đang bị khóa. Vui lòng liên hệ quản trị viên.");
+
+        var now = DateTime.UtcNow;
+        var token = await _context.PasswordResetTokens
+            .Where(t => t.UserId == user.Id && !t.IsUsed)
+            .OrderByDescending(t => t.CreatedAt)
+            .FirstOrDefaultAsync();
+
+        if (token == null || token.ExpiresAt < now)
+            throw new InvalidOperationException("Mã xác nhận OTP không tồn tại hoặc đã hết hạn. Vui lòng yêu cầu mã mới.");
+
+        var expectedBytes = Encoding.UTF8.GetBytes(token.CodeHash);
+        var actualBytes = Encoding.UTF8.GetBytes(ComputeOtpHash(user.Id, otpCode));
+        var isMatch = expectedBytes.Length == actualBytes.Length
+            && CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
+
+        if (!isMatch)
+        {
+            token.FailedAttempts += 1;
+            if (token.FailedAttempts >= 5)
+            {
+                token.IsUsed = true;
+                token.UsedAt = now;
+            }
+            await _context.SaveChangesAsync();
+
+            throw new InvalidOperationException(
+                token.FailedAttempts >= 5
+                    ? "Bạn đã nhập sai OTP quá 5 lần. Vui lòng yêu cầu mã mới."
+                    : $"Mã OTP không chính xác (còn {5 - token.FailedAttempts} lần thử)."
+            );
+        }
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+
+        var activeRefreshTokens = await _context.RefreshTokens
+            .Where(rt => rt.UserId == user.Id && !rt.IsRevoked)
+            .ToListAsync();
+        foreach (var rt in activeRefreshTokens)
+        {
+            rt.IsRevoked = true;
+            rt.RevokedReason = "Password reset";
+        }
+
+        token.IsUsed = true;
+        token.UsedAt = now;
+
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task AdminResetPasswordAsync(int userId, AdminResetPasswordRequest request)
+    {
+        var newPassword = (request.NewPassword ?? string.Empty).Trim();
+        if (newPassword.Length < 6)
+            throw new ArgumentException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+
+        var user = await _context.Users
+            .Include(u => u.RefreshTokens)
+            .FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new KeyNotFoundException("Không tìm thấy tài khoản người dùng.");
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+
+        foreach (var rt in user.RefreshTokens.Where(t => !t.IsRevoked))
+        {
+            rt.IsRevoked = true;
+            rt.RevokedReason = "Admin reset password";
+        }
+
+        await _context.SaveChangesAsync();
+    }
+
+    private async Task<User?> FindUserByIdentifierAsync(string identifier)
+    {
+        var id = identifier.Trim();
+        var lowerId = id.ToLowerInvariant();
+        var normalizedPhone = PhoneNormalizer.Normalize(id) ?? id;
+
+        return await _context.Users
+            .Include(u => u.Branch)
+            .FirstOrDefaultAsync(u =>
+                (u.Username != null && u.Username.ToLower() == lowerId)
+                || u.PhoneNumber == normalizedPhone
+                || (u.Email != null && u.Email.ToLower() == lowerId));
+    }
+
+    private static string ComputeOtpHash(int userId, string otp)
+    {
+        var payload = Encoding.UTF8.GetBytes($"{userId}:{otp.Trim()}");
+        var hash = SHA256.HashData(payload);
+        return Convert.ToHexString(hash);
+    }
+
+    private static string MaskPhone(string phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return "***";
+        if (phone.Length <= 5) return $"{phone[0]}***";
+        return $"{phone[..3]}****{phone[^3..]}";
+    }
+
+    private static string MaskEmail(string email)
+    {
+        var parts = email.Split('@');
+        if (parts.Length != 2) return MaskPhone(email);
+        var local = parts[0];
+        var maskedLocal = local.Length <= 2 ? $"{local[0]}***" : $"{local[..2]}***{local[^1]}";
+        return $"{maskedLocal}@{parts[1]}";
+    }
+
+    private async Task<bool> TrySendResetEmailAsync(User user, string otp)
+    {
+        if (string.IsNullOrWhiteSpace(user.Email))
+            return false;
+
+        var smtpSection = _config.GetSection("Smtp");
+        var host = smtpSection["Host"];
+        var smtpUser = smtpSection["User"];
+        var smtpPass = smtpSection["Password"];
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(smtpUser) || string.IsNullOrWhiteSpace(smtpPass))
+            return false;
+
+        var port = int.TryParse(smtpSection["Port"], out var p) ? p : 587;
+        var fromEmail = string.IsNullOrWhiteSpace(smtpSection["FromEmail"]) ? smtpUser : smtpSection["FromEmail"]!;
+        var fromName = string.IsNullOrWhiteSpace(smtpSection["FromName"]) ? "WinMart Đà Nẵng O2O" : smtpSection["FromName"]!;
+
+        try
+        {
+            using var client = new SmtpClient(host, port)
+            {
+                EnableSsl = true,
+                Credentials = new NetworkCredential(smtpUser, smtpPass),
+                Timeout = 10000
+            };
+
+            using var message = new MailMessage
+            {
+                From = new MailAddress(fromEmail, fromName),
+                Subject = "[WinMart Đà Nẵng] Mã OTP đặt lại mật khẩu",
+                Body = $"Xin chào {user.FullName},\n\nMã OTP xác thực đặt lại mật khẩu của bạn là: {otp}\nMã có hiệu lực trong 10 phút.\n\nNếu bạn không yêu cầu thao tác này, vui lòng bỏ qua email này.",
+                IsBodyHtml = false
+            };
+            message.To.Add(user.Email);
+
+            await client.SendMailAsync(message);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send password reset email to {Email}, falling back to demo OTP response.", user.Email);
+            return false;
+        }
     }
 
     private async Task<AuthResponse> GenerateAuthResponseAsync(User user, bool loyaltySynced, int syncedPoints)

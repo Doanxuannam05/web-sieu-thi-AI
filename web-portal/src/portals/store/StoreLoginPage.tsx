@@ -9,10 +9,12 @@ import {
   ChevronDown,
   MapPin,
   ArrowUpRight,
+  CheckCircle2,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { saveAuthSession, UserProfile } from '../../store/authStore';
 import AuthSectionOne from '../../components/ui/auth-section-1';
+import { ForgotPasswordModal } from '../../components/ForgotPasswordModal';
 
 interface BranchItem {
   id: number;
@@ -91,6 +93,8 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
   const [identifier, setIdentifier] = useState('nam.ql');
   const [password, setPassword] = useState('nam1@');
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [forgotOpen, setForgotOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
@@ -174,6 +178,13 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
       }
       leftContent={
         <div>
+          {successMsg && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -259,7 +270,20 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">Mật khẩu</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-slate-600">Mật khẩu</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setSuccessMsg('');
+                    setForgotOpen(true);
+                  }}
+                  className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  Quên mật khẩu?
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                 <input
@@ -330,6 +354,23 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
                 </div>
               </div>
             </div>
+          )}
+
+          {forgotOpen && (
+            <ForgotPasswordModal
+              initialIdentifier={identifier}
+              identifierLabel="Tên đăng nhập (.ql / .nv), SĐT hoặc Email"
+              identifierPlaceholder="VD: nam.ql hoặc lan.nv"
+              accentButtonClass="bg-black hover:bg-black/85"
+              onClose={() => setForgotOpen(false)}
+              onResetSuccess={(resetId) => {
+                setForgotOpen(false);
+                setIdentifier(resetId);
+                setPassword('');
+                setError('');
+                setSuccessMsg('Đặt lại mật khẩu thành công! Vui lòng đăng nhập bằng mật khẩu mới.');
+              }}
+            />
           )}
         </div>
       }

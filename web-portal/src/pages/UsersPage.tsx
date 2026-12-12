@@ -17,6 +17,10 @@ export const UsersPage: React.FC = () => {
   const [filterBranchId, setFilterBranchId] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [resetTarget, setResetTarget] = useState<any | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [resetting, setResetting] = useState(false);
 
   const [form, setForm] = useState({
     fullName: '',
@@ -59,6 +63,33 @@ export const UsersPage: React.FC = () => {
       load();
     } catch (err: any) {
       alert(err.response?.data?.error || 'Cập nhật phân quyền thất bại.');
+    }
+  };
+
+  const handleAdminResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    if (resetPassword.trim().length < 6) {
+      alert('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      return;
+    }
+    if (resetPassword !== resetConfirm) {
+      alert('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    setResetting(true);
+    try {
+      const { data } = await api.put(`/auth/users/${resetTarget.id}/reset-password`, {
+        newPassword: resetPassword.trim(),
+      });
+      setResetTarget(null);
+      setResetPassword('');
+      setResetConfirm('');
+      alert(data.message || 'Đã đặt lại mật khẩu thành công.');
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Đặt lại mật khẩu thất bại.');
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -219,18 +250,31 @@ export const UsersPage: React.FC = () => {
                     </select>
                   </td>
                   <td className="px-6 py-3.5 text-right">
-                    <button
-                      onClick={() =>
-                        updateUser(u.id, ROLE_VALUES[u.role], u.branchId, !u.isActive)
-                      }
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
-                        u.isActive
-                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                          : 'bg-red-50 text-red-600 hover:bg-red-100'
-                      }`}
-                    >
-                      {u.isActive ? 'Hoạt động' : 'Đã khóa'}
-                    </button>
+                    <div className="inline-flex items-center gap-2 justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetTarget(u);
+                          setResetPassword('');
+                          setResetConfirm('');
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:border-zinc-900 text-[11px] font-semibold text-zinc-700 hover:text-zinc-950 transition cursor-pointer"
+                      >
+                        Đặt lại MK
+                      </button>
+                      <button
+                        onClick={() =>
+                          updateUser(u.id, ROLE_VALUES[u.role], u.branchId, !u.isActive)
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                          u.isActive
+                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : 'bg-red-50 text-red-600 hover:bg-red-100'
+                        }`}
+                      >
+                        {u.isActive ? 'Hoạt động' : 'Đã khóa'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -374,6 +418,71 @@ export const UsersPage: React.FC = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Admin Reset Password Modal */}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAdminResetPassword}
+            className="bg-white rounded-2xl border border-zinc-200 shadow-2xl w-full max-w-sm p-6 space-y-4 animate-tab-in"
+          >
+            <div>
+              <h2 className="text-lg font-bold text-zinc-950">Đặt lại mật khẩu</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Tài khoản: <b className="text-zinc-900">{resetTarget.fullName}</b> (
+                <span className="font-mono">{resetTarget.username || resetTarget.phoneNumber}</span>)
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                Mật khẩu mới (tối thiểu 6 ký tự)
+              </label>
+              <input
+                type="password"
+                minLength={6}
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                placeholder="••••••"
+                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                Xác nhận mật khẩu mới
+              </label>
+              <input
+                type="password"
+                minLength={6}
+                value={resetConfirm}
+                onChange={(e) => setResetConfirm(e.target.value)}
+                placeholder="••••••"
+                className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm"
+                required
+              />
+            </div>
+
+            <div className="pt-3 border-t border-zinc-100 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="px-4 py-2 rounded-lg border border-zinc-200 text-xs font-semibold text-zinc-600 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={resetting}
+                className="px-4 py-2 rounded-lg bg-zinc-950 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {resetting ? 'Đang lưu...' : 'Lưu mật khẩu mới'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

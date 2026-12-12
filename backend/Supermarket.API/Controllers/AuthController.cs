@@ -45,6 +45,20 @@ public class AuthController : ControllerBase
         return Ok(result);
     }
 
+    [HttpPost("forgot-password")]
+    public async Task<ActionResult<ForgotPasswordResponse>> ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        var result = await _authService.RequestPasswordResetAsync(request);
+        return Ok(result);
+    }
+
+    [HttpPost("reset-password")]
+    public async Task<ActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        await _authService.ResetPasswordAsync(request);
+        return Ok(new { message = "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới." });
+    }
+
     [Authorize]
     [HttpGet("me")]
     public async Task<ActionResult<UserDto>> Me()
@@ -104,5 +118,13 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<UserDto>> UpdateUserRole(int id, [FromBody] UpdateUserRoleRequest request)
     {
         return Ok(await _authService.UpdateUserRoleAsync(id, request));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPut("users/{id:int}/reset-password")]
+    public async Task<ActionResult> AdminResetPassword(int id, [FromBody] AdminResetPasswordRequest request)
+    {
+        await _authService.AdminResetPasswordAsync(id, request);
+        return Ok(new { message = "Đã đặt lại mật khẩu tài khoản thành công." });
     }
 }

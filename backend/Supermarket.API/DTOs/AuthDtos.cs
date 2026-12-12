@@ -88,6 +88,24 @@ public record ChangePasswordRequest(
     string NewPassword
 );
 
+public record ForgotPasswordRequest(string Identifier);
+
+public record ForgotPasswordResponse(
+    string Message,
+    string MaskedTarget,
+    int ExpiresInSeconds,
+    string DeliveryChannel,
+    string? DemoOtp
+);
+
+public record ResetPasswordRequest(
+    string Identifier,
+    string OtpCode,
+    string NewPassword
+);
+
+public record AdminResetPasswordRequest(string NewPassword);
+
 public class RegisterRequestValidator : AbstractValidator<RegisterRequest>
 {
     public RegisterRequestValidator()

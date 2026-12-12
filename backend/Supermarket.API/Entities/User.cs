@@ -38,6 +38,7 @@ public class User
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
+    public ICollection<PasswordResetToken> PasswordResetTokens { get; set; } = new List<PasswordResetToken>();
     public CustomerLoyalty? Loyalty { get; set; }
 }
 
@@ -56,4 +57,20 @@ public class RefreshToken
 
     [MaxLength(200)]
     public string? RevokedReason { get; set; }
+}
+
+public class PasswordResetToken
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public User User { get; set; } = null!;
+
+    [Required, MaxLength(128)]
+    public string CodeHash { get; set; } = string.Empty;
+
+    public DateTime ExpiresAt { get; set; }
+    public bool IsUsed { get; set; }
+    public int FailedAttempts { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UsedAt { get; set; }
 }

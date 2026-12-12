@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { COLORS, RADIUS, SHADOWS } from '../theme/tokens';
+import { ForgotPasswordModal } from '../components/ForgotPasswordModal';
 
 const PREFERENCE_OPTIONS = [
   'Eat Clean',
@@ -49,6 +50,7 @@ export const CustomerAuthScreen: React.FC<CustomerAuthScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [regBranchId, setRegBranchId] = useState<number>(branchId || 1);
   const [selectedTags, setSelectedTags] = useState<string[]>(['Eat Clean', 'Nấu ăn nhanh']);
+  const [forgotVisible, setForgotVisible] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const toggleTag = (tag: string) => {
@@ -200,7 +202,16 @@ export const CustomerAuthScreen: React.FC<CustomerAuthScreenProps> = ({
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Mật khẩu</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.label}>Mật khẩu</Text>
+                {!isRegister && (
+                  <TouchableOpacity onPress={() => setForgotVisible(true)}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primary }}>
+                      Quên mật khẩu?
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
               <View style={styles.inputRow}>
                 <Ionicons name="lock-closed-outline" size={17} color={COLORS.ink400} />
                 <TextInput
@@ -342,6 +353,21 @@ export const CustomerAuthScreen: React.FC<CustomerAuthScreenProps> = ({
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      <ForgotPasswordModal
+        visible={forgotVisible}
+        initialIdentifier={phoneNumber}
+        identifierLabel="Số điện thoại hoặc Email"
+        identifierPlaceholder="0909123456"
+        accentColor={COLORS.primary}
+        onClose={() => setForgotVisible(false)}
+        onSuccess={(resetId) => {
+          setForgotVisible(false);
+          setPhoneNumber(resetId);
+          setPassword('');
+          showToast('Đặt lại mật khẩu thành công! Hãy đăng nhập lại.', 'success');
+        }}
+      />
     </KeyboardAvoidingView>
   );
 };
