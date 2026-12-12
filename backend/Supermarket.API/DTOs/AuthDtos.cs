@@ -100,8 +100,8 @@ public record ForgotPasswordResponse(
 
 public record ResetPasswordRequest(
     string Identifier,
-    string OtpCode,
-    string NewPassword
+    string NewPassword,
+    string? OtpCode = null
 );
 
 public record AdminResetPasswordRequest(string NewPassword);

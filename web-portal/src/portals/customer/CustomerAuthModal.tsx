@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { X, Sparkles, AlertCircle, CheckCircle2, ArrowLeft, KeyRound, ShieldCheck, Lock, Phone } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Sparkles, AlertCircle, CheckCircle2, ArrowLeft, KeyRound, Lock, Phone } from 'lucide-react';
 import { api } from '../../services/api';
 import { saveAuthSession, UserProfile } from '../../store/authStore';
 
@@ -12,37 +12,17 @@ interface CustomerAuthModalProps {
 
 export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, onSuccess }) => {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
-  const [forgotStep, setForgotStep] = useState<'request' | 'confirm'>('request');
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('0909123456');
   const [password, setPassword] = useState('123456');
   const [tags, setTags] = useState<string[]>(['Eat Clean']);
 
-  const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [maskedTarget, setMaskedTarget] = useState('');
-  const [demoOtp, setDemoOtp] = useState<string | null>(null);
-  const [deliveryChannel, setDeliveryChannel] = useState('demo');
-  const [countdown, setCountdown] = useState(0);
 
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const timer = window.setInterval(() => {
-      setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [countdown]);
-
-  const formatCountdown = (sec: number) => {
-    const m = Math.floor(sec / 60).toString().padStart(2, '0');
-    const s = (sec % 60).toString().padStart(2, '0');
-    return `${m}:${s}`;
-  };
 
   const toggleTag = (t: string) =>
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
@@ -89,34 +69,10 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, o
     }
   };
 
-  const handleRequestOtp = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!phoneNumber.trim()) {
-      setError('Vui lòng nhập số điện thoại hoặc email tài khoản.');
-      return;
-    }
-    setError('');
-    setLoading(true);
-    try {
-      const { data } = await api.post('/auth/forgot-password', {
-        identifier: phoneNumber.trim(),
-      });
-      setMaskedTarget(data.maskedTarget || phoneNumber.trim());
-      setDemoOtp(data.demoOtp || null);
-      setDeliveryChannel(data.deliveryChannel || 'demo');
-      setCountdown(data.expiresInSeconds || 600);
-      setForgotStep('confirm');
-    } catch (err: any) {
-      setError(err?.response?.data?.error || 'Không tìm thấy tài khoản khớp với thông tin này.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (otpCode.trim().length !== 6) {
-      setError('Mã OTP phải gồm đúng 6 chữ số.');
+    if (!phoneNumber.trim()) {
+      setError('Vui lòng nhập số điện thoại hoặc email tài khoản.');
       return;
     }
     if (newPassword.trim().length < 6) {
@@ -132,18 +88,18 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, o
     try {
       await api.post('/auth/reset-password', {
         identifier: phoneNumber.trim(),
-        otpCode: otpCode.trim(),
         newPassword: newPassword.trim(),
       });
       setPassword('');
-      setOtpCode('');
       setNewPassword('');
       setConfirmNewPassword('');
-      setForgotStep('request');
       setMode('login');
       setSuccessMsg('Đặt lại mật khẩu thành công! Vui lòng đăng nhập bằng mật khẩu mới.');
     } catch (err: any) {
-      setError(err?.response?.data?.error || 'Không thể đặt lại mật khẩu. Vui lòng kiểm tra mã OTP.');
+      setError(
+        err?.response?.data?.error ||
+          'Không tìm thấy tài khoản hoặc không thể đặt lại mật khẩu lúc này.'
+      );
     } finally {
       setLoading(false);
     }
@@ -166,11 +122,9 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, o
                 <KeyRound className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Quên mật khẩu</h2>
+                <h2 className="text-lg font-bold text-slate-900">Đặt lại mật khẩu</h2>
                 <p className="text-xs text-slate-500">
-                  {forgotStep === 'request'
-                    ? 'Bước 1/2: Nhập SĐT hoặc Email để nhận mã OTP'
-                    : 'Bước 2/2: Nhập mã OTP 6 số và mật khẩu mới'}
+                  Nhập số điện thoại hoặc email và mật khẩu mới
                 </p>
               </div>
             </div>
@@ -182,149 +136,69 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, o
               </div>
             )}
 
-            {forgotStep === 'request' ? (
-              <form onSubmit={handleRequestOtp} className="mt-4 space-y-3.5">
-                <div>
-                  <label className="text-xs font-medium text-slate-700">Số điện thoại hoặc Email</label>
-                  <div className="relative mt-1">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="0909123456"
-                      className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-slate-900"
-                      required
-                    />
-                  </div>
+            <form onSubmit={handleResetPassword} className="mt-4 space-y-3">
+              <div>
+                <label className="text-xs font-medium text-slate-700">Số điện thoại hoặc Email</label>
+                <div className="relative mt-1">
+                  <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    placeholder="0909123456"
+                    className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-slate-900"
+                    required
+                  />
                 </div>
+              </div>
 
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm cursor-pointer disabled:opacity-50"
-                >
-                  {loading ? 'Đang gửi mã OTP...' : 'Gửi mã xác nhận (OTP)'}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleResetPassword} className="mt-4 space-y-3">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between text-slate-600">
-                    <span>
-                      Tài khoản: <b className="text-slate-900">{maskedTarget}</b>
-                    </span>
-                    <span className="font-mono font-semibold text-red-600">
-                      {countdown > 0 ? formatCountdown(countdown) : 'Hết hạn'}
-                    </span>
-                  </div>
-                  {deliveryChannel === 'email' ? (
-                    <p className="text-emerald-700 font-medium flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      Đã gửi OTP qua email. Vui lòng kiểm tra hộp thư.
-                    </p>
-                  ) : demoOtp ? (
-                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
-                      <span className="text-amber-900">
-                        Mã OTP xác thực:{' '}
-                        <b className="font-mono text-sm tracking-widest text-slate-950">{demoOtp}</b>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setOtpCode(demoOtp)}
-                        className="px-2.5 py-1 rounded-md bg-amber-900 text-white text-[11px] font-semibold cursor-pointer"
-                      >
-                        Điền mã
-                      </button>
-                    </div>
-                  ) : null}
+              <div>
+                <label className="text-xs font-medium text-slate-700">
+                  Mật khẩu mới (tối thiểu 6 ký tự)
+                </label>
+                <div className="relative mt-1">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    required
+                  />
                 </div>
+              </div>
 
-                <div>
-                  <label className="text-xs font-medium text-slate-700">Mã OTP (6 số)</label>
-                  <div className="relative mt-1">
-                    <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="Nhập 6 chữ số OTP"
-                      inputMode="numeric"
-                      maxLength={6}
-                      className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm font-mono tracking-[0.2em]"
-                      required
-                    />
-                  </div>
+              <div>
+                <label className="text-xs font-medium text-slate-700">Xác nhận mật khẩu mới</label>
+                <div className="relative mt-1">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    required
+                  />
                 </div>
+              </div>
 
-                <div>
-                  <label className="text-xs font-medium text-slate-700">Mật khẩu mới (tối thiểu 6 ký tự)</label>
-                  <div className="relative mt-1">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="password"
-                      minLength={6}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="••••••"
-                      className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-medium text-slate-700">Xác nhận mật khẩu mới</label>
-                  <div className="relative mt-1">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="password"
-                      minLength={6}
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      placeholder="••••••"
-                      className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm cursor-pointer disabled:opacity-50"
-                >
-                  {loading ? 'Đang cập nhật...' : 'Đặt lại mật khẩu'}
-                </button>
-
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setForgotStep('request');
-                      setOtpCode('');
-                      setError('');
-                    }}
-                    className="text-slate-500 hover:text-slate-900 cursor-pointer"
-                  >
-                    Đổi SĐT khác
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleRequestOtp()}
-                    className="font-semibold text-red-600 hover:underline cursor-pointer"
-                  >
-                    Gửi lại mã OTP
-                  </button>
-                </div>
-              </form>
-            )}
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm cursor-pointer disabled:opacity-50"
+              >
+                {loading ? 'Đang cập nhật...' : 'Đặt lại mật khẩu'}
+              </button>
+            </form>
 
             <div className="mt-4 pt-3 border-t border-slate-100 text-center">
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
-                  setForgotStep('request');
                   setError('');
                 }}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
@@ -390,7 +264,8 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({ onClose, o
                       onClick={() => {
                         setError('');
                         setSuccessMsg('');
-                        setForgotStep('request');
+                        setNewPassword('');
+                        setConfirmNewPassword('');
                         setMode('forgot');
                       }}
                       className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"

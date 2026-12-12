@@ -455,50 +455,15 @@ public class AuthService : IAuthService
         if (string.IsNullOrWhiteSpace(rawId))
             throw new ArgumentException("Vui lòng nhập số điện thoại, email hoặc tên đăng nhập.");
 
-        var otpCode = (request.OtpCode ?? string.Empty).Trim();
-        if (otpCode.Length != 6 || !otpCode.All(char.IsDigit))
-            throw new ArgumentException("Mã xác nhận OTP phải gồm đúng 6 chữ số.");
-
         var newPassword = (request.NewPassword ?? string.Empty).Trim();
         if (newPassword.Length < 6)
             throw new ArgumentException("Mật khẩu mới phải có ít nhất 6 ký tự.");
 
         var user = await FindUserByIdentifierAsync(rawId)
-            ?? throw new KeyNotFoundException("Không tìm thấy tài khoản.");
+            ?? throw new KeyNotFoundException("Không tìm thấy tài khoản khớp với số điện thoại, email hoặc tên đăng nhập này.");
 
         if (!user.IsActive)
             throw new UnauthorizedAccessException("Tài khoản hiện đang bị khóa. Vui lòng liên hệ quản trị viên.");
-
-        var now = DateTime.UtcNow;
-        var token = await _context.PasswordResetTokens
-            .Where(t => t.UserId == user.Id && !t.IsUsed)
-            .OrderByDescending(t => t.CreatedAt)
-            .FirstOrDefaultAsync();
-
-        if (token == null || token.ExpiresAt < now)
-            throw new InvalidOperationException("Mã xác nhận OTP không tồn tại hoặc đã hết hạn. Vui lòng yêu cầu mã mới.");
-
-        var expectedBytes = Encoding.UTF8.GetBytes(token.CodeHash);
-        var actualBytes = Encoding.UTF8.GetBytes(ComputeOtpHash(user.Id, otpCode));
-        var isMatch = expectedBytes.Length == actualBytes.Length
-            && CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
-
-        if (!isMatch)
-        {
-            token.FailedAttempts += 1;
-            if (token.FailedAttempts >= 5)
-            {
-                token.IsUsed = true;
-                token.UsedAt = now;
-            }
-            await _context.SaveChangesAsync();
-
-            throw new InvalidOperationException(
-                token.FailedAttempts >= 5
-                    ? "Bạn đã nhập sai OTP quá 5 lần. Vui lòng yêu cầu mã mới."
-                    : $"Mã OTP không chính xác (còn {5 - token.FailedAttempts} lần thử)."
-            );
-        }
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         user.SecurityStamp = Guid.NewGuid().ToString("N");
@@ -511,9 +476,6 @@ public class AuthService : IAuthService
             rt.IsRevoked = true;
             rt.RevokedReason = "Password reset";
         }
-
-        token.IsUsed = true;
-        token.UsedAt = now;
 
         await _context.SaveChangesAsync();
     }
