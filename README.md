@@ -10,6 +10,16 @@
 
 > **Đề tài Khóa luận Tốt nghiệp:** Xây dựng hệ thống quản lý và bán hàng cho chuỗi siêu thị đa chi nhánh theo mô hình **O2O (Online-to-Offline)** kết hợp **Trí tuệ nhân tạo (AI)** gợi ý sản phẩm và lên thực đơn thông minh gắn liền với tồn kho thực tế.
 
+> [!NOTE]
+> **Lưu ý khi truy cập website demo:**
+> - **Web Khách hàng:** https://web-sieu-thi-ai.vercel.app
+> - **Cửa hàng / POS:** https://web-sieu-thi-ai.vercel.app/store
+> - **Quản trị Admin:** https://web-sieu-thi-ai.vercel.app/admin
+> - **Backend API:** https://supermarket-backend-api-8tto.onrender.com
+> - **AI Service:** https://supermarket-ai-service.onrender.com
+>
+> Hệ thống Backend API & AI Service được triển khai trên gói **Render Free** (kết hợp **Neon PostgreSQL** và **Vercel**), nên nếu sau 15 phút không có người truy cập, server sẽ tạm nghỉ để tiết kiệm tài nguyên. Ở lần mở đầu tiên, vui lòng **đợi khoảng 30s–40s** để API khởi động và tải dữ liệu (nếu chưa thấy danh sách sản phẩm ngay, hãy chờ vài chục giây rồi bấm **Thử lại** hoặc tải lại trang). Sau khi server đã thức, mọi thao tác sẽ phản hồi mượt ngay lập tức.
+
 ---
 
 ## 📌 1. Tổng quan & Điểm nổi bật
