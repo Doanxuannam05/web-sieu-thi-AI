@@ -232,8 +232,8 @@ export const CustomerBranchMap: React.FC<CustomerBranchMapProps> = ({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Branch Selector & Distance List */}
-        <div className="lg:col-span-4 space-y-3">
+        {/* Branch Selector & Distance List (below map on mobile, left on desktop) */}
+        <div className="lg:col-span-4 space-y-3 order-last lg:order-first">
           {enrichedBranches.map((b) => {
             const isFocused = focusedBranch?.id === b.id;
             const isActive = activeBranchId === b.id;
@@ -315,8 +315,8 @@ export const CustomerBranchMap: React.FC<CustomerBranchMapProps> = ({
           })}
         </div>
 
-        {/* Right: Embedded Google Maps Frame */}
-        <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+        {/* Embedded Google Maps Frame (map-first on mobile, right on desktop) */}
+        <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden order-first lg:order-last">
           {focusedBranch ? (
             <>
               {userLocation && (
@@ -349,7 +349,7 @@ export const CustomerBranchMap: React.FC<CustomerBranchMapProps> = ({
                 </div>
               )}
 
-              <div className="h-[440px] sm:h-[480px] bg-slate-100 relative">
+              <div className="h-[300px] sm:h-[440px] lg:h-[480px] bg-slate-100 relative">
                 <iframe
                   key={mapEmbedUrl}
                   title={`Google Maps - ${focusedBranch.name}`}
@@ -376,13 +376,20 @@ export const CustomerBranchMap: React.FC<CustomerBranchMapProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={focusedBranch.id === activeBranchId}
                     onClick={() => onSelectBranch(focusedBranch.id)}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-rose-600 text-white text-xs font-semibold transition cursor-pointer"
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                      focusedBranch.id === activeBranchId
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                        : 'bg-slate-900 hover:bg-rose-600 text-white cursor-pointer'
+                    }`}
                   >
-                    Chọn chi nhánh này
+                    {focusedBranch.id === activeBranchId
+                      ? 'Đang chọn chi nhánh này'
+                      : 'Chọn chi nhánh này'}
                   </button>
                   <a
                     href={buildGoogleMapsDirectionsUrl(

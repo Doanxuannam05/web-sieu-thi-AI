@@ -172,38 +172,38 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* Pure Typographic KPI Strip — No decorative icons, no cluttered subtext */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-6 rounded-2xl border border-zinc-200/80">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-zinc-200/80 min-w-0">
           <p className="text-xs font-medium text-zinc-500">Tổng doanh thu</p>
-          <p className="text-2xl font-bold tracking-tight text-zinc-950 mt-2">
+          <p className="text-lg sm:text-2xl font-bold tracking-tight text-zinc-950 mt-2 break-words">
             {formatVnd(data.totalRevenue)}
           </p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-zinc-200/80">
-          <div className="flex items-center justify-between">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-zinc-200/80 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <p className="text-xs font-medium text-zinc-500">Lợi nhuận gộp</p>
             <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
               {profitMargin}%
             </span>
           </div>
-          <p className="text-2xl font-bold tracking-tight text-zinc-950 mt-2">
+          <p className="text-lg sm:text-2xl font-bold tracking-tight text-zinc-950 mt-2 break-words">
             {formatVnd(data.estimatedProfit)}
           </p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-zinc-200/80">
-          <div className="flex items-center justify-between">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-zinc-200/80 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <p className="text-xs font-medium text-zinc-500">Đơn hàng</p>
             <span className="text-[11px] text-zinc-400 font-medium">
               POS {data.posOrders} · Online {data.onlineOrders}
             </span>
           </div>
-          <p className="text-2xl font-bold tracking-tight text-zinc-950 mt-2">{data.totalOrders}</p>
+          <p className="text-lg sm:text-2xl font-bold tracking-tight text-zinc-950 mt-2">{data.totalOrders}</p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-zinc-200/80">
-          <div className="flex items-center justify-between">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-zinc-200/80 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <p className="text-xs font-medium text-zinc-500">Lô hàng cận hạn (≤7 ngày)</p>
             {data.lowStockProductCount > 0 && (
               <span className="text-[11px] text-zinc-400 font-medium">
@@ -211,7 +211,7 @@ export const DashboardPage: React.FC = () => {
               </span>
             )}
           </div>
-          <p className="text-2xl font-bold tracking-tight text-amber-600 mt-2">
+          <p className="text-lg sm:text-2xl font-bold tracking-tight text-amber-600 mt-2">
             {data.nearExpiryBatchCount}
           </p>
         </div>
@@ -225,14 +225,14 @@ export const DashboardPage: React.FC = () => {
             <span className="text-xs text-zinc-400">{data.branchRevenues.length} cơ sở</span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full min-w-[540px] text-sm text-left">
               <thead className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider border-b border-zinc-100">
                 <tr>
-                  <th className="px-6 py-3">Chi nhánh</th>
-                  <th className="px-4 py-3 text-right">POS</th>
-                  <th className="px-4 py-3 text-right">Online</th>
-                  <th className="px-6 py-3 text-right">Doanh thu</th>
-                  <th className="px-6 py-3 text-right">Lợi nhuận</th>
+                  <th className="px-4 sm:px-6 py-3">Chi nhánh</th>
+                  <th className="px-3 sm:px-4 py-3 text-right whitespace-nowrap">POS</th>
+                  <th className="px-3 sm:px-4 py-3 text-right whitespace-nowrap">Online</th>
+                  <th className="px-4 sm:px-6 py-3 text-right whitespace-nowrap">Doanh thu</th>
+                  <th className="px-4 sm:px-6 py-3 text-right whitespace-nowrap">Lợi nhuận</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -240,9 +240,9 @@ export const DashboardPage: React.FC = () => {
                   const pct = Math.round((b.revenue / maxBranchRev) * 100);
                   return (
                     <tr key={b.branchId} className="hover:bg-zinc-50/70 transition-colors">
-                      <td className="px-6 py-4">
+                      <td className="px-4 sm:px-6 py-4">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-zinc-400">
+                          <span className="font-mono text-xs font-semibold text-zinc-400 shrink-0">
                             {b.branchCode}
                           </span>
                           <span className="font-medium text-zinc-900">{b.branchName}</span>
@@ -256,12 +256,12 @@ export const DashboardPage: React.FC = () => {
                           />
                         </div>
                       </td>
-                      <td className="px-4 py-4 text-right text-zinc-600">{b.posOrders}</td>
-                      <td className="px-4 py-4 text-right text-zinc-600">{b.onlineOrders}</td>
-                      <td className="px-6 py-4 text-right font-semibold text-zinc-950">
+                      <td className="px-3 sm:px-4 py-4 text-right text-zinc-600 whitespace-nowrap">{b.posOrders}</td>
+                      <td className="px-3 sm:px-4 py-4 text-right text-zinc-600 whitespace-nowrap">{b.onlineOrders}</td>
+                      <td className="px-4 sm:px-6 py-4 text-right font-semibold text-zinc-950 whitespace-nowrap">
                         {formatVnd(b.revenue)}
                       </td>
-                      <td className="px-6 py-4 text-right font-semibold text-emerald-700">
+                      <td className="px-4 sm:px-6 py-4 text-right font-semibold text-emerald-700 whitespace-nowrap">
                         {formatVnd(b.estimatedProfit)}
                       </td>
                     </tr>

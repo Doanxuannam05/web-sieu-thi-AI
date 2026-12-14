@@ -880,11 +880,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
   ];
 
   return (
-    <div className="min-h-screen bg-[#f8f9fb] flex flex-col overflow-x-clip">
+    <div className="min-h-screen bg-[#f8f9fb] flex flex-col overflow-x-clip pb-20 lg:pb-0">
       {/* Minimalist Frosted Glass Header */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200/70 shadow-[0_1px_12px_rgba(15,23,42,0.06)]">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-5 h-14 md:h-16 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-4 min-w-0">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-5 h-14 lg:h-16 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-3 lg:gap-4 min-w-0">
             <button onClick={() => setTab('shop')} className="flex items-center gap-2 cursor-pointer shrink-0">
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-md shadow-rose-600/25">
                 <ShoppingBag className="w-4 h-4" />
@@ -892,7 +892,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
               <span className="font-extrabold text-base tracking-tight text-slate-900">WinMart</span>
             </button>
 
-            <div className="hidden md:flex items-center gap-1.5 bg-slate-100/90 px-3 py-1.5 rounded-full text-xs">
+            <div className="hidden lg:flex items-center gap-1.5 bg-slate-100/90 px-3 py-1.5 rounded-full text-xs max-w-[185px] xl:max-w-[235px]">
               <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
               <select
                 value={branchId}
@@ -902,7 +902,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   setVoucherCode('');
                   setVoucherPickerOpen(false);
                 }}
-                className="bg-transparent text-slate-700 font-semibold outline-none cursor-pointer"
+                className="bg-transparent text-slate-700 font-semibold outline-none cursor-pointer w-full truncate"
               >
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -914,7 +914,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           </div>
 
           {/* Desktop Tabs */}
-          <nav className="hidden md:flex items-center gap-1 bg-slate-100/80 p-1 rounded-full">
+          <nav className="hidden lg:flex items-center gap-1 bg-slate-100/80 p-1 rounded-full shrink-0">
             {tabs.map((t) => {
               const Icon = t.icon;
               const isActive = tab === t.key;
@@ -925,7 +925,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     if (t.key === 'member' && !user) setShowAuth(true);
                     else setTab(t.key);
                   }}
-                  className={`relative px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`relative px-3 xl:px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isActive ? 'text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -985,10 +985,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           </div>
         </div>
 
-        {/* Mobile Branch Picker + Compact 5-Tab Bar */}
-        <div className="md:hidden border-t border-slate-100 px-3 py-1.5 space-y-1.5 bg-white/95">
+        {/* Mobile/Tablet Slim Branch Picker (keeps sticky top bar compact) */}
+        <div className="lg:hidden border-t border-slate-100 px-3 py-1.5 bg-white/95">
           {branches.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-slate-100/90 px-3 py-1.5 rounded-xl text-xs">
+            <div className="flex items-center gap-1.5 bg-slate-100/90 px-3 py-1 rounded-xl text-xs">
               <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
               <select
                 value={branchId}
@@ -1008,35 +1008,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
               </select>
             </div>
           )}
-
-          <nav className="grid grid-cols-5 gap-1">
-            {tabs.map((t) => {
-              const Icon = t.icon;
-              const isActive = tab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  onClick={() => {
-                    if (t.key === 'member' && !user) setShowAuth(true);
-                    else setTab(t.key);
-                  }}
-                  className={`relative py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition cursor-pointer ${
-                    isActive
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span className="truncate max-w-full">{t.label}</span>
-                  {t.badge ? (
-                    <span className="absolute top-0.5 right-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
-                      {t.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
         </div>
       </header>
 
@@ -1069,7 +1040,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.95 }}
-            className="fixed bottom-6 right-6 z-50 bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl text-xs font-medium flex items-center gap-2 border border-white/10"
+            className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl text-xs font-medium flex items-center gap-2 border border-white/10 max-w-[calc(100vw-2rem)]"
           >
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
             <span>{toast}</span>
@@ -1083,14 +1054,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           {tab === 'shop' && (
             <div key="tab-shop" className="animate-tab-in space-y-8">
               {/* Luxury CSS Aurora Hero */}
-              <div className="relative rounded-3xl overflow-hidden min-h-[220px] flex items-center p-8 sm:p-10 shadow-xl">
+              <div className="relative rounded-3xl overflow-hidden min-h-[165px] sm:min-h-[220px] flex items-center p-5 sm:p-10 shadow-xl">
                 <LuxuryBackdrop theme="crimson" />
-                <div className="relative z-10 w-full flex flex-wrap items-center justify-between gap-6 text-white">
+                <div className="relative z-10 w-full flex flex-wrap items-center justify-between gap-4 sm:gap-6 text-white">
                   <div className="max-w-xl">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-rose-200/90">
                       {activeBranch?.name || 'WinMart Đà Nẵng'}
                     </p>
-                    <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-2 leading-tight">
+                    <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight mt-1.5 sm:mt-2 leading-tight">
                       Tươi mới chuẩn vị.
                       <br />
                       Đi chợ thông minh cùng AI.
@@ -1099,16 +1070,16 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   <button
                     type="button"
                     onClick={() => setTab('ai')}
-                    className="px-6 py-3 rounded-full bg-white text-slate-900 font-bold text-sm shadow-2xl inline-flex items-center gap-2 transition-transform duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+                    className="px-5 py-2.5 sm:px-6 sm:py-3 rounded-full bg-white text-slate-900 font-bold text-xs sm:text-sm shadow-2xl inline-flex items-center gap-2 transition-transform duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4 text-rose-600" /> Trò chuyện AI Trợ lý
                   </button>
                 </div>
               </div>
 
-              {/* Clean Search + Category Filter */}
-              <div className="flex flex-wrap gap-3 items-center justify-between">
-                <div className="relative min-w-0 w-full sm:flex-1 sm:max-w-md">
+              {/* Clean Search + Category Filter (single horizontal row on mobile) */}
+              <div className="flex flex-col md:flex-row md:flex-wrap gap-3 md:items-center md:justify-between">
+                <div className="relative min-w-0 w-full md:flex-1 md:max-w-md">
                   <Search className="w-4 h-4 text-slate-400 absolute left-4 top-3" />
                   <input
                     value={search}
@@ -1117,10 +1088,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     className="w-full pl-11 pr-4 py-2.5 bg-white border border-slate-200/80 rounded-full text-sm outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition"
                   />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-nowrap overflow-x-auto no-scrollbar gap-1.5 pb-1 -mx-1 px-1 md:mx-0 md:px-0 md:pb-0 md:flex-wrap md:overflow-visible">
                   <button
                     onClick={() => setSelectedCategory(null)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
                       selectedCategory === null
                         ? 'bg-slate-900 text-white'
                         : 'bg-white border border-slate-200/80 text-slate-600 hover:border-slate-400'
@@ -1132,7 +1103,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     <button
                       key={c.id}
                       onClick={() => setSelectedCategory(c.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
                         selectedCategory === c.id
                           ? 'bg-slate-900 text-white'
                           : 'bg-white border border-slate-200/80 text-slate-600 hover:border-slate-400'
@@ -1200,7 +1171,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
               )}
 
               {/* Grouped & Paginated Product Grid */}
-              <section ref={catalogSectionRef} className="space-y-4 scroll-mt-40 md:scroll-mt-20">
+              <section ref={catalogSectionRef} className="space-y-4 scroll-mt-28 lg:scroll-mt-20">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-slate-900">{activeCategoryName}</h3>
                   <span className="text-xs text-slate-400">
@@ -1216,7 +1187,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     Không tìm thấy sản phẩm phù hợp trong nhóm này.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
                     {paginatedProducts.map((p, idx) => (
                       <ShopProductCard
                         key={p.productId}
@@ -1353,7 +1324,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   </div>
 
                   {/* Conversation Stream */}
-                  <div className="p-6 space-y-5 max-h-[520px] overflow-y-auto">
+                  <div className="p-4 sm:p-6 space-y-5 min-h-[320px] max-h-[56vh] overflow-y-auto">
                     {chatMessages.map((msg, idx) => (
                       <div
                         key={idx}
@@ -1474,8 +1445,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                     <input
                       value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Nhập nhu cầu đi chợ (VD: Lẩu cuối tuần 4 người 300k, tìm đồ cận date...)"
-                      className="flex-1 h-11 px-4 rounded-full bg-white border border-slate-200 text-sm outline-none focus:border-slate-900"
+                      placeholder="Nhập nhu cầu (VD: Bữa tối 150k, đồ cận date...)"
+                      className="flex-1 min-w-0 h-11 px-4 rounded-full bg-white border border-slate-200 text-sm outline-none focus:border-slate-900"
                     />
                     <button
                       type="submit"
@@ -1684,9 +1655,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
 
                 {aprioriRecs.length > 0 && (
                   <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm">
-                    <p className="text-xs font-bold text-slate-900 mb-3">
-                      Thường mua kèm <span className="font-normal text-slate-400">({aprioriStrategy})</span>
-                    </p>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <p className="text-xs font-bold text-slate-900">
+                        Gợi ý thường mua kèm
+                      </p>
+                      <span
+                        title={aprioriStrategy}
+                        className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-semibold"
+                      >
+                        Gợi ý thông minh
+                      </span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {aprioriRecs.map((r) => {
                         const imgMeta = productImageMap[r.productId];
@@ -1702,7 +1681,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                                 />
                               </div>
                               <div className="min-w-0">
-                                <p className="text-xs font-bold text-slate-900 line-clamp-1">{r.name}</p>
+                                <p className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">{r.name}</p>
                                 <p className="text-[11px] text-slate-500 mt-0.5">{formatVnd(r.price)}</p>
                               </div>
                             </div>
@@ -1730,7 +1709,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                 )}
               </div>
 
-              <div className="lg:col-span-5 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-4 h-fit">
+              <div className="lg:col-span-5 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200/80 shadow-sm space-y-4 h-fit">
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-base text-slate-900">Tóm tắt đơn hàng</h3>
                   {availableVouchers.length > 0 && (
@@ -1738,7 +1717,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                       type="button"
                       onClick={() => {
                         setVoucherPickerOpen((o) => !o);
-                        loadAvailableVouchers();
+                        if (!voucherPickerOpen && availableVouchers.length === 0) loadAvailableVouchers();
                       }}
                       className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
                     >
@@ -1748,14 +1727,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div ref={voucherBoxRef} className="relative">
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Mã giảm giá (Voucher)
+                    </label>
                     <div className="relative flex items-center">
                       <input
                         value={voucherCode}
                         onFocus={() => {
                           setVoucherPickerOpen(true);
-                          loadAvailableVouchers();
+                          if (availableVouchers.length === 0) loadAvailableVouchers();
                         }}
                         onClick={() => {
                           setVoucherPickerOpen(true);
@@ -1783,7 +1765,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                           onClick={() => {
                             const next = !voucherPickerOpen;
                             setVoucherPickerOpen(next);
-                            if (next) loadAvailableVouchers();
+                            if (next && availableVouchers.length === 0) loadAvailableVouchers();
                           }}
                           title="Chọn voucher khả dụng"
                           className="p-0.5 text-slate-400 hover:text-slate-800 cursor-pointer"
@@ -1804,7 +1786,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           exit={{ opacity: 0, y: 4, scale: 0.98 }}
                           transition={{ duration: 0.15 }}
-                          className="absolute left-0 sm:right-0 sm:w-[360px] mt-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+                          className="absolute left-0 right-0 sm:right-auto w-full sm:w-[360px] mt-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
                         >
                           <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
                             <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5">
@@ -1930,6 +1912,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                   </div>
 
                   <div className="relative">
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Đổi điểm (1đ = 1.000đ)
+                    </label>
                     <input
                       type="number"
                       min={0}
@@ -1940,7 +1925,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
                           Math.min(loyalty?.pointsBalance ?? 999999, Math.max(0, Number(e.target.value)))
                         )
                       }
-                      placeholder="Đổi điểm (1đ = 1.000đ)"
+                      placeholder="Số điểm muốn đổi"
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:bg-white"
                     />
                   </div>
@@ -2394,6 +2379,39 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({ user, onAuthChan
           </div>
         </div>
       </footer>
+
+      {/* Fixed Mobile Bottom Navigation Bar */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-sm border-t border-slate-200/80 shadow-[0_-2px_12px_rgba(15,23,42,0.06)] px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))]">
+        <div className="grid grid-cols-5 gap-1">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const isActive = tab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => {
+                  if (t.key === 'member' && !user) setShowAuth(true);
+                  else setTab(t.key);
+                }}
+                className={`relative py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                  isActive
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span className="truncate max-w-full">{t.label}</span>
+                {t.badge ? (
+                  <span className="absolute top-0.5 right-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                    {t.badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Full Checkout & VietQR Payment Modal */}
       <AnimatePresence>

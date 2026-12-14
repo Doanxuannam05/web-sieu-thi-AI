@@ -177,7 +177,7 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
         </>
       }
       leftContent={
-        <div>
+        <div className="min-w-0">
           {successMsg && (
             <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
@@ -324,7 +324,7 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
                         setPassword(acc.password);
                         submitLogin(acc.username, acc.password);
                       }}
-                      className="py-2 px-3 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-800 transition cursor-pointer"
+                      className="min-w-0 py-2 px-2 sm:px-3 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-800 transition cursor-pointer truncate"
                     >
                       {acc.label}
                     </button>
@@ -336,7 +336,7 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-black/40 mb-2">
                   Nhân viên {selectedBranch?.code} (3 thu ngân POS)
                 </p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                   {currentDemo.staff.map((acc) => (
                     <button
                       key={acc.username}
@@ -346,7 +346,7 @@ export const StoreLoginPage: React.FC<{ onLogin: (user: UserProfile) => void }> 
                         setPassword(acc.password);
                         submitLogin(acc.username, acc.password);
                       }}
-                      className="py-2 px-2 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-xs font-semibold text-slate-700 transition cursor-pointer truncate"
+                      className="min-w-0 py-2 px-1.5 sm:px-2 rounded-[10px] border border-black/15 hover:border-black hover:bg-black/[0.03] text-[11px] sm:text-xs font-semibold text-slate-700 transition cursor-pointer truncate"
                     >
                       {acc.label}
                     </button>

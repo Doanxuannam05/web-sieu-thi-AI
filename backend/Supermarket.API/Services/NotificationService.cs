@@ -191,7 +191,7 @@ public class NotificationService : INotificationService
             n.TargetAudience == "All"
             || (n.TargetAudience == "Customer" && (!isInternal || string.IsNullOrEmpty(cleanRole)))
             || (n.TargetAudience == "Internal" && isInternal)
-            || (n.TargetAudience == "Branch" && branchId.HasValue && n.TargetBranchId == branchId.Value)
+            || (n.TargetAudience == "Branch" && isInternal && branchId.HasValue && n.TargetBranchId == branchId.Value)
             || (normalizedPhone != null && n.TargetPhone == normalizedPhone));
     }
 
@@ -205,7 +205,7 @@ public class NotificationService : INotificationService
                     await _hubContext.Clients.Group($"phone:{dto.TargetPhone}").SendAsync("PushNotification", dto);
                     break;
                 case "Branch" when dto.TargetBranchId.HasValue:
-                    await _hubContext.Clients.Group($"branch:{dto.TargetBranchId.Value}").SendAsync("PushNotification", dto);
+                    await _hubContext.Clients.Group($"staff-branch:{dto.TargetBranchId.Value}").SendAsync("PushNotification", dto);
                     await _hubContext.Clients.Group("admin").SendAsync("PushNotification", dto);
                     break;
                 case "Customer":

@@ -55,6 +55,11 @@ public class RealtimeHub : Hub
         await Groups.AddToGroupAsync(Context.ConnectionId, $"branch:{branchId}");
     }
 
+    public async Task JoinStaffBranchGroup(int branchId)
+    {
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"staff-branch:{branchId}");
+    }
+
     public async Task LeaveBranchGroup(int branchId)
     {
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"branch:{branchId}");

@@ -44,6 +44,8 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number>(user.branchId || 1);
   const [products, setProducts] = useState<ProductStock[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [mobilePanel, setMobilePanel] = useState<'products' | 'cart'>('products');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerPhone, setCustomerPhone] = useState('');
@@ -64,7 +66,12 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const loadCatalog = () => {
     if (!branchId) return;
-    api.get(`/products/branch/${branchId}`).then((res) => setProducts(res.data));
+    setLoadingCatalog(true);
+    api
+      .get(`/products/branch/${branchId}`)
+      .then((res) => setProducts(res.data))
+      .catch(() => {})
+      .finally(() => setLoadingCatalog(false));
   };
 
   useEffect(() => {
@@ -166,6 +173,7 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     }
   };
 
+  const totalPosQty = cart.reduce((sum, i) => sum + i.quantity, 0);
   const subTotal = cart.reduce((sum, i) => sum + i.product.effectivePrice * i.quantity, 0);
   const pointsDiscount = pointsToRedeem * 1000;
   const estimatedTotal = Math.max(0, subTotal - pointsDiscount);
@@ -198,27 +206,50 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left: Barcode Scanner + Product Grid */}
-      <div className="lg:col-span-7 space-y-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap gap-3 items-center justify-between">
-          <form onSubmit={handleBarcodeScan} className="flex-1 flex gap-2 min-w-[260px]">
-            <div className="relative flex-1">
-              <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-                placeholder="Tìm tên sản phẩm hoặc quét mã vạch (VD: Ức gà, 8934563111011)..."
-                className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 cursor-pointer"
-            >
-              Thêm
-            </button>
-          </form>
+    <div className="space-y-4 pb-20 lg:pb-0">
+      {/* Mobile POS Panel Switcher */}
+      <div className="lg:hidden grid grid-cols-2 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setMobilePanel('products')}
+          className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            mobilePanel === 'products' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          Sản phẩm ({filteredProducts.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePanel('cart')}
+          className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            mobilePanel === 'cart' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          Hóa đơn ({totalPosQty})
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Barcode Scanner + Product Grid */}
+        <div className={`lg:col-span-7 space-y-4 ${mobilePanel === 'cart' ? 'hidden lg:block' : ''}`}>
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap gap-2.5 items-center justify-between">
+            <form onSubmit={handleBarcodeScan} className="flex-1 flex gap-2 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  value={barcodeInput}
+                  onChange={(e) => setBarcodeInput(e.target.value)}
+                  placeholder="Tìm tên sản phẩm hoặc mã vạch..."
+                  className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-3.5 sm:px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Thêm
+              </button>
+            </form>
 
           {user.role === 'Admin' && (
             <select
@@ -235,11 +266,11 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
           )}
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar gap-1.5 pb-1 md:flex-wrap md:overflow-visible md:pb-0">
           <button
             type="button"
             onClick={() => setSelectedCategory(null)}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+            className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
               selectedCategory === null
                 ? 'bg-emerald-600 text-white'
                 : 'bg-white border border-slate-200 text-slate-600 hover:border-emerald-500'
@@ -252,7 +283,7 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               type="button"
               key={c.id}
               onClick={() => setSelectedCategory(c.id)}
-              className={`px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
                 selectedCategory === c.id
                   ? 'bg-emerald-600 text-white'
                   : 'bg-white border border-slate-200 text-slate-600 hover:border-emerald-500'
@@ -263,8 +294,12 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
           ))}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {filteredProducts.length === 0 ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+          {loadingCatalog && products.length === 0 ? (
+            <div className="col-span-full bg-white p-10 rounded-xl border border-slate-200 text-center text-sm text-slate-400">
+              Đang tải sản phẩm chi nhánh...
+            </div>
+          ) : filteredProducts.length === 0 ? (
             <div className="col-span-full bg-white p-8 rounded-xl border border-slate-200 text-center text-sm text-slate-400 space-y-2">
               <p>Không tìm thấy sản phẩm khớp với bộ lọc hiện tại.</p>
               <button
@@ -314,7 +349,7 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
       </div>
 
       {/* Right: POS Cart & Loyalty Checkout */}
-      <div className="lg:col-span-5 space-y-4">
+      <div className={`lg:col-span-5 space-y-4 ${mobilePanel === 'products' ? 'hidden lg:block' : ''}`}>
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <h2 className="font-bold text-lg text-slate-900">Hóa đơn tại quầy (POS - FEFO)</h2>
 
@@ -334,13 +369,13 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
                     lookupLoyalty();
                   }
                 }}
-                placeholder="0909123456 hoặc FRESHMART:MEMBER:..."
-                className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+                placeholder="0909123456 hoặc QR..."
+                className="flex-1 min-w-0 px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
               />
               <button
                 type="button"
                 onClick={lookupLoyalty}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Tra điểm
               </button>
@@ -411,7 +446,7 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               <input
                 value={voucherCode}
                 onChange={(e) => setVoucherCode(e.target.value)}
-                placeholder="VD: CHAOMUNG2026"
+                placeholder="CHAOMUNG2026"
                 className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs mt-1 uppercase"
               />
             </div>
@@ -505,6 +540,25 @@ export const PosPage: React.FC<{ user: UserProfile }> = ({ user }) => {
           </div>
         )}
       </div>
+      </div>
+
+      {/* Mobile Sticky Bottom Cart Summary */}
+      {mobilePanel === 'products' && cart.length > 0 && (
+        <div className="lg:hidden fixed bottom-3 inset-x-3 z-40">
+          <button
+            type="button"
+            onClick={() => setMobilePanel('cart')}
+            className="w-full px-4 py-3 rounded-2xl bg-slate-900 text-white shadow-2xl flex items-center justify-between text-xs font-bold cursor-pointer"
+          >
+            <span>
+              {totalPosQty} sản phẩm · {formatVnd(estimatedTotal)}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500 text-white text-[11px]">
+              Xem hóa đơn →
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

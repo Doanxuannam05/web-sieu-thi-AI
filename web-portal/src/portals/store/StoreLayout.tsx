@@ -32,22 +32,25 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
   return (
     <div className="min-h-screen bg-[#fafafa] text-zinc-950 flex flex-col overflow-x-clip">
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-zinc-200/80 shadow-[0_1px_12px_rgba(15,23,42,0.06)]">
-        <div className="max-w-[1360px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-8">
-            <div className="flex items-baseline gap-2 shrink-0">
-              <span className="text-base font-extrabold tracking-tight text-zinc-950">WinMart</span>
-              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-700">
+        <div className="max-w-[1360px] mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+          <div className="flex items-center gap-4 lg:gap-6 min-w-0 flex-1">
+            <div className="flex items-baseline gap-2 min-w-0 shrink">
+              <span className="text-base font-extrabold tracking-tight text-zinc-950 shrink-0">WinMart</span>
+              <span
+                title={user.branchName || 'Store'}
+                className="text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-700 truncate max-w-[135px] sm:max-w-[200px] lg:max-w-[170px] xl:max-w-[220px]"
+              >
                 {user.branchName || 'Store'}
               </span>
             </div>
 
-            <nav className="hidden md:flex items-center gap-1">
+            <nav className="hidden lg:flex items-center gap-0.5 shrink-0">
               {navItems.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) =>
-                    `relative px-3.5 py-2 text-[13px] font-medium transition-colors ${
+                    `relative px-2.5 xl:px-3.5 py-2 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                       isActive ? 'text-zinc-950' : 'text-zinc-500 hover:text-zinc-900'
                     }`
                   }
@@ -69,8 +72,8 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
             </nav>
           </div>
 
-          <div className="flex items-center gap-5 shrink-0">
-            <div className="hidden xl:flex items-center gap-4 text-xs font-medium text-zinc-400 border-r border-zinc-200 pr-5">
+          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+            <div className="hidden 2xl:flex items-center gap-4 text-xs font-medium text-zinc-400 border-r border-zinc-200 pr-4 whitespace-nowrap">
               <Link to="/admin/login" className="hover:text-zinc-900 transition-colors">
                 Admin
               </Link>
@@ -79,7 +82,7 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
               </Link>
             </div>
 
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-2 sm:gap-3">
               <NotificationBell
                 phoneNumber={user.phoneNumber}
                 branchId={user.branchId}
@@ -87,21 +90,44 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ user, onLogout, childr
                 canBroadcast={user.role === 'StoreManager'}
                 manageRealtime={true}
               />
-              <span className="hidden sm:inline text-xs font-medium text-zinc-600">
+              <span className="hidden sm:inline text-xs font-medium text-zinc-600 whitespace-nowrap max-w-[120px] truncate">
                 {user.fullName}
               </span>
               <button
                 onClick={handleLogout}
-                className="px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:border-zinc-900 hover:bg-zinc-900 text-xs font-semibold text-zinc-700 hover:text-white transition-all cursor-pointer"
+                className="px-3 sm:px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:border-zinc-900 hover:bg-zinc-900 text-xs font-semibold text-zinc-700 hover:text-white whitespace-nowrap shrink-0 transition-all cursor-pointer"
               >
                 Đăng xuất
               </button>
             </div>
           </div>
         </div>
+
+        {/* Mobile/Tablet Horizontal Scroll Nav */}
+        <nav className="lg:hidden border-t border-zinc-100 px-3.5 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {navItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) =>
+                `px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  isActive ? 'bg-emerald-700 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                }`
+              }
+            >
+              {item.label}
+            </NavLink>
+          ))}
+          <Link
+            to="/customer"
+            className="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 text-zinc-500 border border-zinc-200 hover:border-zinc-400"
+          >
+            Khách hàng
+          </Link>
+        </nav>
       </header>
 
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 py-8">
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8">
         <div key={location.pathname} className="animate-tab-in">
           {children}
         </div>

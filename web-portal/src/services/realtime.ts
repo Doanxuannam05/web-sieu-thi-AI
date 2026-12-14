@@ -67,6 +67,9 @@ export function createRealtimeConnection(options: RealtimeOptions): () => void {
       }
       if (options.branchId) {
         await connection.invoke('JoinBranchGroup', options.branchId);
+        if (options.role === 'StoreManager' || options.role === 'Staff' || options.isAdmin) {
+          await connection.invoke('JoinStaffBranchGroup', options.branchId);
+        }
       }
       if (options.role) {
         await connection.invoke('JoinRoleGroup', options.role);

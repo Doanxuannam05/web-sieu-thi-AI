@@ -35,6 +35,14 @@
   animation: tabFadeIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Smooth custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

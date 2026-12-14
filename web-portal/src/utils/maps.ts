@@ -72,7 +72,29 @@ export interface BrowserCoords {
 
 function requestPosition(options: PositionOptions): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+    let settled = false;
+    const hardTimeoutMs = (options.timeout ?? 6000) + 1500;
+    const guardTimer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject({ code: 3 });
+    }, hardTimeoutMs);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(guardTimer);
+        resolve(pos);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(guardTimer);
+        reject(err);
+      },
+      options
+    );
   });
 }
 
@@ -87,7 +109,7 @@ export async function getBrowserCurrentLocation(): Promise<BrowserCoords> {
   try {
     const pos = await requestPosition({
       enableHighAccuracy: true,
-      timeout: 8000,
+      timeout: 6000,
       maximumAge: 15000,
     });
     return {
@@ -103,7 +125,7 @@ export async function getBrowserCurrentLocation(): Promise<BrowserCoords> {
     try {
       const fallbackPos = await requestPosition({
         enableHighAccuracy: false,
-        timeout: 12000,
+        timeout: 7000,
         maximumAge: 60000,
       });
       return {

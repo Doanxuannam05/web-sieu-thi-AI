@@ -295,7 +295,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
             <div className="flex items-center gap-2">
               <BellRing className="w-4 h-4 text-rose-600" />
               <span className="text-xs font-bold text-slate-900">
-                Thông báo đẩy ({unreadCount} chưa đọc)
+                {`Thông báo đẩy (${unreadCount} chưa đọc)`}
               </span>
             </div>
             <div className="flex items-center gap-2">
